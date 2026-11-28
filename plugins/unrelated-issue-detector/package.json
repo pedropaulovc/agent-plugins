@@ -1,6 +1,6 @@
 {
   "name": "@pedropaulovc/unrelated-issue-detector",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "description": "Unrelated issue dismissal detector for OpenCode",
   "type": "module",
   "main": ".opencode/plugins/unrelated-issue-detector.js"

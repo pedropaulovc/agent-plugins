@@ -20,8 +20,8 @@ Before running the script, determine the absolute path of the sibling
   under the same plugin root. Resolve that absolute path from this skill's location
   (Codex tells you this skill's file path when it loads the skill).
 - If you cannot resolve it that way, fall back to searching for a
-  `*/skills/developing-solidworks` directory under BOTH `~/.claude/plugins` and
-  `~/.codex/plugins`.
+  `*/skills/developing-solidworks` directory under `~/.claude/plugins`,
+  `~/.codex/plugins`, and `~/.gemini/config/plugins` (Antigravity CLI).
 
 ## Run the script
 

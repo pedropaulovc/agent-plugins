@@ -20,6 +20,7 @@ the current system context; if `omp://` is mentioned, the harness is Oh My Pi:
 - Claude Code: `claude.md`
 - Codex: `codex.md`
 - OpenCode: `opencode.md`
+- Antigravity CLI (`agy`; tools such as `run_command` and `manage_task`): `antigravity.md`
 
 Follow that file's harness-specific teardown and confirmation rules. The harness files
 contain no repository commands; `reset.py` is the only reset implementation.

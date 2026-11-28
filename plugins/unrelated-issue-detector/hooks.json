@@ -1,0 +1,11 @@
+{
+  "unrelated-issue-detector": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "\"./hooks/bin/unrelated-issue-detector\"",
+        "timeout": 60
+      }
+    ]
+  }
+}

@@ -98,6 +98,16 @@ fn extract_assistant_text(entry: &Value) -> String {
     let role = entry.get("role").and_then(|v| v.as_str()).unwrap_or("");
     let msg_type = entry.get("type").and_then(|v| v.as_str()).unwrap_or("");
 
+    // Antigravity `transcript_full.jsonl`: the model's reply is a
+    // `PLANNER_RESPONSE` step whose `content` is the reply text.
+    if msg_type == "PLANNER_RESPONSE" {
+        return entry
+            .get("content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+    }
+
     // Codex rollout: an assistant message is a `response_item` whose `payload`
     // carries `role:"assistant"` and a `content` array of `output_text` blocks.
     if msg_type == "response_item" {
@@ -249,6 +259,53 @@ fn extract_phrase(text: &str, match_start: usize, match_len: usize) -> String {
     format!("{}{}{}", prefix, snippet, suffix)
 }
 
+/// Antigravity CLI (`agy`) sends camelCase hook payloads (`hookEventName`,
+/// `conversationId`, `transcriptPath`); Claude Code and Codex use snake_case.
+fn is_antigravity(data: &Value) -> bool {
+    data.get("hookEventName").is_some()
+}
+
+/// True when the stop was already blocked once this turn. Claude Code and Codex
+/// report `stop_hook_active`. Antigravity documents `continuationActive`, but
+/// agy 1.5 reports it as `false` during the continuation while `executionNum`
+/// (reset per user turn) counts the executor runs, so either signal counts.
+fn continuing_from_stop_hook(data: &Value, antigravity: bool) -> bool {
+    if antigravity {
+        return data.get("continuationActive").and_then(|v| v.as_bool()) == Some(true)
+            || data
+                .get("executionNum")
+                .and_then(|v| v.as_u64())
+                .is_some_and(|n| n > 0);
+    }
+    data.get("stop_hook_active")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+/// Claude Code and Codex block a stop with `decision:"block"`; Antigravity
+/// re-enters the loop only for `decision:"continue"` and injects `reason` as a
+/// system message. Each harness names its own question tool.
+fn block_response(antigravity: bool, list: &str) -> Value {
+    let (decision, question_tool) = if antigravity {
+        ("continue", "ask_question")
+    } else {
+        ("block", "AskUserQuestion")
+    };
+    let reason = format!(
+        "Dismissal language detected in this turn:\n{}\n\n\
+         Before moving on, explicitly report to the user each issue you dismissed. \
+         For each: (1) the exact symptom (error message, failing test, unexpected \
+         behavior), (2) the evidence it is pre-existing or unrelated (commit hash, \
+         line on main, a repro on main), (3) what you would investigate further if \
+         asked. Be specific — the user needs to make an informed judgement call.\n\n\
+         Recommended: if this is a true positive, use the {} tool to \
+         offer options such as: start the fix in a separate worktree; pause current \
+         work and fix the issue here immediately; or log the issue and proceed.",
+        list, question_tool
+    );
+    json!({"decision": decision, "reason": reason})
+}
+
 fn main() {
     let mut input = String::new();
     if io::stdin().read_to_string(&mut input).is_err() {
@@ -259,24 +316,26 @@ fn main() {
         Ok(v) => v,
         Err(_) => process::exit(0),
     };
+    let antigravity = is_antigravity(&input_data);
 
-    // Loop guard: if we already blocked a stop this turn, Claude is now
+    // Loop guard: if we already blocked a stop this turn, the agent is now
     // producing its evidence report — which echoes the dismissal phrases. Let
     // it stop rather than re-trigger on its own report.
-    if input_data
-        .get("stop_hook_active")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-    {
+    if continuing_from_stop_hook(&input_data, antigravity) {
         process::exit(0);
     }
 
+    let (session_key, transcript_key) = if antigravity {
+        ("conversationId", "transcriptPath")
+    } else {
+        ("session_id", "transcript_path")
+    };
     let session_id = input_data
-        .get("session_id")
+        .get(session_key)
         .and_then(|v| v.as_str())
         .unwrap_or("unknown");
 
-    let transcript_path = match input_data.get("transcript_path").and_then(|v| v.as_str()) {
+    let transcript_path = match input_data.get(transcript_key).and_then(|v| v.as_str()) {
         Some(p) if !p.is_empty() => p,
         _ => process::exit(0),
     };
@@ -335,20 +394,8 @@ fn main() {
         .map(|f| format!("  - {}", f))
         .collect::<Vec<_>>()
         .join("\n");
-    let reason = format!(
-        "Dismissal language detected in this turn:\n{}\n\n\
-         Before moving on, explicitly report to the user each issue you dismissed. \
-         For each: (1) the exact symptom (error message, failing test, unexpected \
-         behavior), (2) the evidence it is pre-existing or unrelated (commit hash, \
-         line on main, a repro on main), (3) what you would investigate further if \
-         asked. Be specific — the user needs to make an informed judgement call.\n\n\
-         Recommended: if this is a true positive, use the AskUserQuestion tool to \
-         offer options such as: start the fix in a separate worktree; pause current \
-         work and fix the issue here immediately; or log the issue and proceed.",
-        list
-    );
 
-    println!("{}", json!({"decision": "block", "reason": reason}));
+    println!("{}", block_response(antigravity, &list));
 }
 
 // ---------------------------------------------------------------------------
@@ -362,10 +409,10 @@ mod tests {
 
     #[test]
     fn windows_hook_command_uses_explicit_powershell_launcher() {
-        let hooks_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hooks.json");
+        let hooks_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hooks-claude.json");
         let hooks: Value =
-            serde_json::from_str(&fs::read_to_string(hooks_path).expect("read hooks.json"))
-                .expect("parse hooks.json");
+            serde_json::from_str(&fs::read_to_string(hooks_path).expect("read hooks-claude.json"))
+                .expect("parse hooks-claude.json");
 
         let command = hooks["hooks"]["Stop"][0]["hooks"][0]["commandWindows"]
             .as_str()
@@ -375,6 +422,78 @@ mod tests {
             command,
             r#"powershell.exe -NoLogo -NoProfile -NonInteractive -Command "if ([Environment]::GetEnvironmentVariable('PLUGIN_ROOT')) { & (Join-Path ([Environment]::GetEnvironmentVariable('PLUGIN_ROOT')) 'hooks\bin\unrelated-issue-detector.exe') } else { & (Join-Path ([Environment]::GetEnvironmentVariable('CLAUDE_PLUGIN_ROOT')) 'hooks\bin\unrelated-issue-detector.exe') }""#
         );
+    }
+
+    // -- Antigravity CLI (agy) ----------------------------------------------
+    //
+    // Fixtures are real agy 1.5 captures with paths and injected context
+    // sanitized.
+
+    const AGY_STOP: &str = include_str!("../tests/fixtures/antigravity-stop.json");
+    const AGY_TRANSCRIPT: &str = include_str!("../tests/fixtures/antigravity-transcript.jsonl");
+
+    #[test]
+    fn antigravity_hook_runs_bundled_binary_from_plugin_root() {
+        // agy reads hooks.json only from the plugin root and runs it with
+        // `cmd /c` on Windows and `sh -c` elsewhere, in the plugin folder. The
+        // quoted relative path is valid in both; cmd resolves the `.exe`.
+        let hooks_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hooks.json");
+        let hooks: Value =
+            serde_json::from_str(&fs::read_to_string(hooks_path).expect("read hooks.json"))
+                .expect("parse hooks.json");
+
+        let handler = &hooks["unrelated-issue-detector"]["Stop"][0];
+        assert_eq!(handler["command"], r#""./hooks/bin/unrelated-issue-detector""#);
+    }
+
+    #[test]
+    fn antigravity_stop_payload_and_continuation() {
+        let data: Value = serde_json::from_str(AGY_STOP).unwrap();
+        assert!(is_antigravity(&data));
+        assert!(!continuing_from_stop_hook(&data, true));
+
+        // agy 1.5 leaves continuationActive false during a Stop-hook
+        // continuation; executionNum is what advances.
+        let mut continued = data.clone();
+        continued["executionNum"] = json!(1);
+        assert!(continuing_from_stop_hook(&continued, true));
+        let mut continued = data;
+        continued["continuationActive"] = json!(true);
+        assert!(continuing_from_stop_hook(&continued, true));
+
+        let claude = json!({"session_id": "s", "stop_hook_active": true});
+        assert!(!is_antigravity(&claude));
+        assert!(continuing_from_stop_hook(&claude, false));
+    }
+
+    #[test]
+    fn antigravity_transcript_reply_is_scanned_and_request_is_not() {
+        let mut findings = Vec::new();
+        let mut seen = HashSet::new();
+        let mut user_text = String::new();
+        for line in AGY_TRANSCRIPT.lines() {
+            let entry: Value = serde_json::from_str(line).unwrap();
+            if entry["type"] == "USER_INPUT" {
+                user_text = extract_assistant_text(&entry);
+            }
+            scan_text(&extract_assistant_text(&entry), &mut findings, &mut seen);
+        }
+        // The request quotes the same sentence; only the reply may count.
+        assert!(user_text.is_empty());
+        assert!(findings.iter().any(|f| f.contains("pre-existing issue")), "{findings:?}");
+        assert!(findings.iter().any(|f| f.contains("unrelated to this change")), "{findings:?}");
+        assert_eq!(findings.len(), 2, "{findings:?}");
+    }
+
+    #[test]
+    fn block_response_matches_each_harness() {
+        let agy = block_response(true, "  - x");
+        assert_eq!(agy["decision"], "continue");
+        assert!(agy["reason"].as_str().unwrap().contains("ask_question"));
+
+        let claude = block_response(false, "  - x");
+        assert_eq!(claude["decision"], "block");
+        assert!(claude["reason"].as_str().unwrap().contains("AskUserQuestion"));
     }
 
     // -- Codex rollout transcript format ------------------------------------

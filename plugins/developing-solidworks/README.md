@@ -16,7 +16,7 @@ The skill targets `.cs`, `.csproj`, and `.sln` paths; its description also cover
 
 ## Slash commands
 
-- **`/download-solidworks-docs [skill-dir]`** — Downloads the latest SolidWorks API doc bundle from [pedropaulovc/offline-solidworks-api-docs](https://github.com/pedropaulovc/offline-solidworks-api-docs) and unpacks it into the skill folder (`skills/developing-solidworks/`). Run this once after installing the plugin so the `types/`, `enums/`, `docs/`, `examples/`, and `index/` directories the skill recipes expect exist. Pass the absolute skill-directory path as an argument; if omitted, the downloader skill resolves its sibling copy and can search both `~/.claude/plugins` and `~/.codex/plugins`. It does not rely on `CLAUDE_PLUGIN_ROOT` in the shell. The downloader retrieves the latest `*llms.v*.zip` release asset and uses 7-Zip if `7z`/`7za` is on `PATH` or under either `Program Files` tree; otherwise it falls back to `Expand-Archive`.
+- **`/download-solidworks-docs [skill-dir]`** — Downloads the latest SolidWorks API doc bundle from [pedropaulovc/offline-solidworks-api-docs](https://github.com/pedropaulovc/offline-solidworks-api-docs) and unpacks it into the skill folder (`skills/developing-solidworks/`). Run this once after installing the plugin so the `types/`, `enums/`, `docs/`, `examples/`, and `index/` directories the skill recipes expect exist. Pass the absolute skill-directory path as an argument; if omitted, the downloader skill resolves its sibling copy and can search `~/.claude/plugins`, `~/.codex/plugins`, and `~/.gemini/config/plugins`. It does not rely on `CLAUDE_PLUGIN_ROOT` in the shell. The downloader retrieves the latest `*llms.v*.zip` release asset and uses 7-Zip if `7z`/`7za` is on `PATH` or under either `Program Files` tree; otherwise it falls back to `Expand-Archive`. The command is the bundled `download-solidworks-docs` skill; Claude Code exposes skills as slash commands.
 
 ## Versioned doc tree (gitignored)
 
@@ -28,11 +28,13 @@ The doc tree (`types/`, `enums/`, `docs/`, `examples/`, `index/`) is excluded fr
 - The .NET Interop workflow uses .NET Framework; other COM-capable languages are also supported
 - `dotnet` on `PATH` for the .NET workflow; use an appropriate runner for other supported languages
 
-## Codex and OpenCode support
+## Codex, OpenCode, and Antigravity CLI support
 
-Works in both. Under Codex, invoke the bundled `download-solidworks-docs` skill with `$download-solidworks-docs` (it invokes the checked-in PowerShell script) — the Claude `Skill()` tool call in the setup steps is Claude-Code-specific.
+Works in all three. Under Codex, invoke the bundled `download-solidworks-docs` skill with `$download-solidworks-docs` (it invokes the checked-in PowerShell script) — the Claude `Skill()` tool call in the setup steps is Claude-Code-specific.
 
 Under OpenCode, use `/download-solidworks-docs`; the adapter registers both bundled skills and the command.
+
+Antigravity CLI (`agy`) loads both skills from the native `.antigravity-plugin/` manifest; install it with `agy plugin install https://github.com/pedropaulovc/agent-plugins/tree/main/plugins/developing-solidworks`.
 
 ## Data handling
 

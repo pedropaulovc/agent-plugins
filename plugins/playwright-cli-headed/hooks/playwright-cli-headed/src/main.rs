@@ -13,9 +13,11 @@
 //! Output:
 //! - `updatedInput` is included when a rewrite happened.
 //! - `additionalContext` is included whenever `playwright-cli open` is seen.
+//! - Antigravity (`agy`) gets its own PreToolUse shape instead; see
+//!   `antigravity_response`.
 //!
 //! Claude can bypass rewriting (but not the tip) by adding `[no-rewrite]` to
-//! the tool description.
+//! the tool description (Antigravity: the `toolSummary` argument).
 
 use serde_json::{json, Map, Value};
 use std::io::{self, Read};
@@ -32,29 +34,60 @@ fn main() {
         Err(_) => process::exit(0),
     };
 
-    let tool_name = data.get("tool_name").and_then(|v| v.as_str()).unwrap_or("");
-    if !matches!(tool_name, "Bash" | "PowerShell") {
+    // Antigravity wraps the tool call as `toolCall:{name,args}`; its shell tool
+    // is `run_command` with the command in `CommandLine` and the agent's short
+    // description in `toolSummary`.
+    let antigravity = data.get("toolCall").is_some();
+    let (tool_name, tool_input, command_key, description_key) = if antigravity {
+        let call = &data["toolCall"];
+        (
+            call.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+            call.get("args"),
+            "CommandLine",
+            "toolSummary",
+        )
+    } else {
+        (
+            data.get("tool_name").and_then(|v| v.as_str()).unwrap_or(""),
+            data.get("tool_input"),
+            "command",
+            "description",
+        )
+    };
+    let shell_tool = if antigravity {
+        tool_name == "run_command"
+    } else {
+        matches!(tool_name, "Bash" | "PowerShell")
+    };
+    if !shell_tool {
         process::exit(0);
     }
 
-    let tool_input = match data.get("tool_input") {
+    let tool_input = match tool_input {
         Some(v) => v,
         None => process::exit(0),
     };
 
     let description = tool_input
-        .get("description")
+        .get(description_key)
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let bypass_rewrite = description.contains("[no-rewrite]");
 
-    let command = match tool_input.get("command").and_then(|v| v.as_str()) {
+    let command = match tool_input.get(command_key).and_then(|v| v.as_str()) {
         Some(c) if !c.is_empty() => c,
         _ => process::exit(0),
     };
 
     let analysis = analyze(command, bypass_rewrite);
     if !analysis.open_detected {
+        process::exit(0);
+    }
+
+    if antigravity {
+        if let Some(response) = antigravity_response(analysis.rewrites, bypass_rewrite, analysis.command) {
+            println!("{}", response);
+        }
         process::exit(0);
     }
 
@@ -96,9 +129,28 @@ fn main() {
     process::exit(0);
 }
 
+/// Antigravity PreToolUse output. Every JSON reply must carry a `decision`, and
+/// a missing or empty one denies the call, so a context-only reply is
+/// impossible: when nothing needs rewriting the hook stays silent, which leaves
+/// the call to the normal permission flow (the resize tip is not delivered).
+/// A rewrite uses `decision:"ask"` with `overwrite` so the user approves the
+/// rewritten command (`--dangerously-skip-permissions` still auto-approves);
+/// `"allow"` would launder the changed command past the approval gate.
+fn antigravity_response(rewrites: usize, bypass_rewrite: bool, command: String) -> Option<Value> {
+    if rewrites == 0 {
+        return None;
+    }
+    Some(json!({
+        "decision": "ask",
+        "reason": build_context(rewrites, bypass_rewrite),
+        "overwrite": { "CommandLine": command },
+    }))
+}
+
 /// True when running as a Codex plugin hook. Codex sets the `PLUGIN_ROOT` env
 /// var for plugin hook commands (Claude Code sets only `CLAUDE_PLUGIN_ROOT`),
-/// so its presence distinguishes the two harnesses.
+/// so its presence distinguishes the two harnesses. Antigravity also sets
+/// `PLUGIN_ROOT`, so `main` routes its `toolCall` payloads before this check.
 fn under_codex() -> bool {
     std::env::var_os("PLUGIN_ROOT").is_some()
 }

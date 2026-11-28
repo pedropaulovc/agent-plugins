@@ -61,12 +61,14 @@ fn main() {
         Err(_) => process::exit(0),
     };
 
+    let antigravity = is_antigravity(&data);
+
     // Prevent infinite loops — if we already continued from a Stop hook, let it stop.
-    if data["stop_hook_active"].as_bool() == Some(true) {
+    if continuing_from_stop_hook(&data, antigravity) {
         process::exit(0);
     }
 
-    let transcript_path = match data["transcript_path"].as_str() {
+    let transcript_path = match transcript_path(&data, antigravity) {
         Some(p) => p,
         None => process::exit(0),
     };
@@ -112,8 +114,43 @@ fn main() {
         list
     );
 
-    println!("{}", json!({"decision": "block", "reason": reason}));
+    println!("{}", block_response(antigravity, reason));
     process::exit(0);
+}
+
+// ---------------------------------------------------------------------------
+// Harness payloads
+// ---------------------------------------------------------------------------
+
+/// Antigravity CLI (`agy`) sends camelCase hook payloads (`hookEventName`,
+/// `transcriptPath`); Claude Code and Codex use snake_case.
+fn is_antigravity(data: &Value) -> bool {
+    data.get("hookEventName").is_some()
+}
+
+/// True when the stop was already blocked once this turn. Claude Code and Codex
+/// report `stop_hook_active`. Antigravity documents `continuationActive`, but
+/// agy 1.5 reports it as `false` during the continuation while `executionNum`
+/// (reset per user turn) counts the executor runs, so either signal counts.
+fn continuing_from_stop_hook(data: &Value, antigravity: bool) -> bool {
+    if antigravity {
+        return data["continuationActive"].as_bool() == Some(true)
+            || data["executionNum"].as_u64().is_some_and(|n| n > 0);
+    }
+    data["stop_hook_active"].as_bool() == Some(true)
+}
+
+fn transcript_path(data: &Value, antigravity: bool) -> Option<&str> {
+    let key = if antigravity { "transcriptPath" } else { "transcript_path" };
+    data[key].as_str().filter(|p| !p.is_empty())
+}
+
+/// Claude Code and Codex block a stop with `decision:"block"`; Antigravity
+/// re-enters the loop only for `decision:"continue"` and injects `reason` as a
+/// system message.
+fn block_response(antigravity: bool, reason: String) -> Value {
+    let decision = if antigravity { "continue" } else { "block" };
+    json!({"decision": decision, "reason": reason})
 }
 
 // ---------------------------------------------------------------------------
@@ -125,9 +162,12 @@ fn main() {
 fn find_turn_start(lines: &[&str]) -> usize {
     for i in (0..lines.len()).rev() {
         // Quick pre-filter before JSON parsing. Covers the Claude Code user turn
-        // marker and the Codex rollout turn boundary (an event_msg/task_started
-        // line, or a user response_item).
-        if !lines[i].contains("\"user\"") && !lines[i].contains("task_started") {
+        // marker, the Codex rollout turn boundary (an event_msg/task_started
+        // line, or a user response_item), and the Antigravity USER_INPUT step.
+        if !lines[i].contains("\"user\"")
+            && !lines[i].contains("task_started")
+            && !lines[i].contains("USER_INPUT")
+        {
             continue;
         }
 
@@ -138,6 +178,11 @@ fn find_turn_start(lines: &[&str]) -> usize {
 
         // Claude Code: {"type":"user","message":{"content":"<string>"}}
         if entry["type"].as_str() == Some("user") && entry["message"]["content"].is_string() {
+            return i;
+        }
+
+        // Antigravity: {"type":"USER_INPUT","content":"<USER_REQUEST>..."}
+        if entry["type"].as_str() == Some("USER_INPUT") {
             return i;
         }
 
@@ -161,7 +206,8 @@ fn find_turn_start(lines: &[&str]) -> usize {
 }
 
 /// Scan one transcript line's assistant-authored text for hedging, supporting
-/// both the Claude Code transcript schema and the Codex rollout schema.
+/// the Claude Code transcript schema, the Codex rollout schema, and the
+/// Antigravity CLI `transcript_full.jsonl` schema.
 ///
 /// Claude Code: `{"type":"assistant","message":{"content":[ {type:text,text}
 /// | {type:tool_use,input:{content,new_string}} ]}}`.
@@ -169,6 +215,9 @@ fn find_turn_start(lines: &[&str]) -> usize {
 /// Codex rollout: `{"type":"response_item","payload": {type:message,
 /// role:assistant, content:[{type:output_text,text}]} | {type:function_call,
 /// name, arguments:"<json string>"}}`.
+///
+/// Antigravity: `{"type":"PLANNER_RESPONSE","content":"<text>",
+/// "tool_calls":[{name:write_file|edit_file|write_to_file, args:{...}}]}`.
 fn scan_entry(entry: &Value, findings: &mut Vec<String>, seen: &mut HashSet<String>) {
     // ---- Claude Code ----
     if entry["type"].as_str() == Some("assistant") {
@@ -192,6 +241,27 @@ fn scan_entry(entry: &Value, findings: &mut Vec<String>, seen: &mut HashSet<Stri
                     }
                 }
                 _ => {}
+            }
+        }
+        return;
+    }
+
+    // ---- Antigravity ----
+    if entry["type"].as_str() == Some("PLANNER_RESPONSE") {
+        if let Some(t) = entry["content"].as_str() {
+            scan_text(t, findings, seen);
+        }
+        // Mirror Claude: scan only the file content an edit writes, never shell
+        // commands or the text an edit replaces.
+        for call in entry["tool_calls"].as_array().into_iter().flatten() {
+            let field = match call["name"].as_str().unwrap_or("") {
+                "write_file" => "Content",
+                "write_to_file" => "CodeContent",
+                "edit_file" => "Replacement",
+                _ => continue,
+            };
+            if let Some(t) = call["args"][field].as_str() {
+                scan_text(t, findings, seen);
             }
         }
         return;
@@ -423,10 +493,10 @@ mod tests {
 
     #[test]
     fn windows_hook_command_uses_explicit_powershell_launcher() {
-        let hooks_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hooks.json");
+        let hooks_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hooks-claude.json");
         let hooks: Value =
-            serde_json::from_str(&fs::read_to_string(hooks_path).expect("read hooks.json"))
-                .expect("parse hooks.json");
+            serde_json::from_str(&fs::read_to_string(hooks_path).expect("read hooks-claude.json"))
+                .expect("parse hooks-claude.json");
 
         let command = hooks["hooks"]["Stop"][0]["hooks"][0]["commandWindows"]
             .as_str()
@@ -436,6 +506,122 @@ mod tests {
             command,
             r#"powershell.exe -NoLogo -NoProfile -NonInteractive -Command "if ([Environment]::GetEnvironmentVariable('PLUGIN_ROOT')) { & (Join-Path ([Environment]::GetEnvironmentVariable('PLUGIN_ROOT')) 'hooks\bin\mediocrity-detector.exe') } else { & (Join-Path ([Environment]::GetEnvironmentVariable('CLAUDE_PLUGIN_ROOT')) 'hooks\bin\mediocrity-detector.exe') }""#
         );
+    }
+
+    // -- Antigravity CLI (agy) ----------------------------------------------
+    //
+    // Fixtures are real agy 1.5 captures with paths and injected context
+    // sanitized. The transcript stitches two real single-turn sessions: an
+    // earlier turn that writes and edits a file, then a hedging reply.
+
+    const AGY_STOP: &str = include_str!("../tests/fixtures/antigravity-stop.json");
+    const AGY_TRANSCRIPT: &str = include_str!("../tests/fixtures/antigravity-transcript.jsonl");
+
+    fn agy_findings(lines: &[&str]) -> Vec<String> {
+        let mut findings = Vec::new();
+        let mut seen = HashSet::new();
+        for line in lines {
+            scan_entry(&serde_json::from_str(line).unwrap(), &mut findings, &mut seen);
+        }
+        findings
+    }
+
+    #[test]
+    fn antigravity_hook_runs_bundled_binary_from_plugin_root() {
+        // agy reads hooks.json only from the plugin root and runs it with
+        // `cmd /c` on Windows and `sh -c` elsewhere, in the plugin folder. The
+        // quoted relative path is valid in both; cmd resolves the `.exe`.
+        let hooks_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hooks.json");
+        let hooks: Value =
+            serde_json::from_str(&fs::read_to_string(hooks_path).expect("read hooks.json"))
+                .expect("parse hooks.json");
+
+        let handler = &hooks["mediocrity-detector"]["Stop"][0];
+        assert_eq!(handler["command"], r#""./hooks/bin/mediocrity-detector""#);
+    }
+
+    #[test]
+    fn antigravity_stop_payload_is_recognized() {
+        let data: Value = serde_json::from_str(AGY_STOP).unwrap();
+        assert!(is_antigravity(&data));
+        assert!(!continuing_from_stop_hook(&data, true));
+        assert!(transcript_path(&data, true)
+            .unwrap()
+            .ends_with(r"\.system_generated\logs\transcript_full.jsonl"));
+        assert_eq!(transcript_path(&data, false), None);
+    }
+
+    #[test]
+    fn antigravity_continuation_is_not_rescanned() {
+        // agy 1.5 leaves continuationActive false during a Stop-hook
+        // continuation; executionNum is what advances.
+        let mut data: Value = serde_json::from_str(AGY_STOP).unwrap();
+        data["executionNum"] = json!(1);
+        assert!(continuing_from_stop_hook(&data, true));
+
+        let mut data: Value = serde_json::from_str(AGY_STOP).unwrap();
+        data["continuationActive"] = json!(true);
+        assert!(continuing_from_stop_hook(&data, true));
+    }
+
+    #[test]
+    fn claude_payload_keeps_snake_case_contract() {
+        let data = json!({"transcript_path": "/t.jsonl", "stop_hook_active": true});
+        assert!(!is_antigravity(&data));
+        assert!(continuing_from_stop_hook(&data, false));
+        assert_eq!(transcript_path(&data, false), Some("/t.jsonl"));
+        assert_eq!(block_response(false, "r".into())["decision"], "block");
+    }
+
+    #[test]
+    fn antigravity_blocks_with_continue_decision() {
+        let response = block_response(true, "r".into());
+        assert_eq!(response["decision"], "continue");
+        assert_eq!(response["reason"], "r");
+    }
+
+    #[test]
+    fn antigravity_turn_starts_at_last_user_input() {
+        let lines: Vec<&str> = AGY_TRANSCRIPT.lines().collect();
+        assert_eq!(find_turn_start(&lines), 7);
+    }
+
+    #[test]
+    fn antigravity_scans_only_current_turn_reply() {
+        let lines: Vec<&str> = AGY_TRANSCRIPT.lines().collect();
+        let findings = agy_findings(&lines[find_turn_start(&lines)..]);
+        assert!(findings.iter().any(|f| f.contains("hardcoded")), "{findings:?}");
+        assert!(findings.iter().any(|f| f.contains("placeholder")), "{findings:?}");
+        assert!(findings.iter().any(|f| f.contains("for now")), "{findings:?}");
+        assert!(!findings.iter().any(|f| f.contains("TODO")), "{findings:?}");
+    }
+
+    #[test]
+    fn antigravity_scans_written_and_replacement_content() {
+        let lines: Vec<&str> = AGY_TRANSCRIPT.lines().collect();
+        let findings = agy_findings(&lines[..7]);
+        // write_file Content.
+        assert!(findings.iter().any(|f| f.contains("TODO")), "{findings:?}");
+        assert!(findings.iter().any(|f| f.contains("revisit later")), "{findings:?}");
+        // edit_file Replacement.
+        assert!(findings.iter().any(|f| f.contains("workaround")), "{findings:?}");
+    }
+
+    #[test]
+    fn antigravity_ignores_user_input_thinking_and_edit_targets() {
+        let mut findings = Vec::new();
+        let mut seen = HashSet::new();
+        for entry in [
+            json!({"type": "USER_INPUT", "content": "<USER_REQUEST>\nuse a placeholder for now\n</USER_REQUEST>"}),
+            json!({"type": "PLANNER_RESPONSE", "thinking": "a temporary workaround", "content": "Done."}),
+            json!({"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "args": {"Target": "// TODO: remove", "Replacement": "let port = config.port();"}},
+                {"name": "run_command", "args": {"CommandLine": "rm placeholder.txt"}}
+            ]}),
+        ] {
+            scan_entry(&entry, &mut findings, &mut seen);
+        }
+        assert!(findings.is_empty(), "{findings:?}");
     }
 
     // -- Codex rollout transcript format ------------------------------------

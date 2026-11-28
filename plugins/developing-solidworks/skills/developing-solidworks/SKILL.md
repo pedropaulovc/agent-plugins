@@ -42,7 +42,9 @@ Invoke the bundled **download-solidworks-docs** skill, passing the absolute path
 
 - **Codex** — there is no `Skill` tool, and the skill is named just `download-solidworks-docs` (not namespaced). Either invoke it with a `$download-solidworks-docs` mention, or simply open its `SKILL.md` (the sibling `skills/download-solidworks-docs/` directory) and run the PowerShell block it documents directly, with `$targetDir` set to **this** skill directory.
 
-Pass the path explicitly because `CLAUDE_PLUGIN_ROOT` / `PLUGIN_ROOT` is **not** exported into tool-spawned shells — the download script cannot discover its own location on its own. If you omit it, the script falls back to searching the plugins install tree (`~/.claude/plugins` and `~/.codex/plugins`), which is slower and may pick the wrong copy if multiple are installed.
+- **Antigravity CLI (`agy`)** — there is no `Skill` tool either. Open the sibling `skills/download-solidworks-docs/SKILL.md` and run the script it documents with `run_command`, passing **this** skill directory as `-TargetDir`.
+
+Pass the path explicitly because `CLAUDE_PLUGIN_ROOT` / `PLUGIN_ROOT` is **not** exported into tool-spawned shells — the download script cannot discover its own location on its own. If you omit it, the script falls back to searching the plugins install tree (`~/.claude/plugins`, `~/.codex/plugins`, and `~/.gemini/config/plugins`), which is slower and may pick the wrong copy if multiple are installed.
 
 The corresponding slash command `/download-solidworks-docs` is for *humans* to run manually when working without an agent — pass the skill path as an argument there too, or let the fallback search find it.
 

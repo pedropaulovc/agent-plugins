@@ -6,6 +6,8 @@ Provides a skill for provisioning a Cloudflare account through Wrangler's tempor
 
 If Wrangler asks for Cloudflare Terms of Service or Privacy Policy acceptance, the agent must stop for explicit user authorization. The user reviews and authorizes the OAuth consent for only the target account. The skill directs the agent to verify the signed-in email, target account, account ID, and final name. A temporary claim URL is a bearer credential: keep it private and out of shared logs or source.
 
+Antigravity CLI (`agy`) loads the skill from the native `.antigravity-plugin/` manifest; install it with `agy plugin install https://github.com/pedropaulovc/agent-plugins/tree/main/plugins/cloudflare-temp-accounts`.
+
 ## Operations and data
 
 For a requested setup, `npx --yes wrangler@4.128.0` can obtain Wrangler through the configured npm registry. Wrangler sends the disposable Worker project to Cloudflare for deployment and communicates with Cloudflare for account claiming and OAuth authorization. The headed browser opens Cloudflare's claim, dashboard, and consent pages; Wrangler stores profile credentials locally and uses them for later account-scoped commands. The workflow also requests the deployed `workers.dev` URL to verify the expected response. The plugin itself supplies instructions and an OpenCode command adapter; these external actions are carried out by the agent at the user's request.
