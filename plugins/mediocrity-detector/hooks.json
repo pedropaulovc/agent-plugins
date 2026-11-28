@@ -1,0 +1,11 @@
+{
+  "mediocrity-detector": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "\"./hooks/run\"",
+        "timeout": 60
+      }
+    ]
+  }
+}

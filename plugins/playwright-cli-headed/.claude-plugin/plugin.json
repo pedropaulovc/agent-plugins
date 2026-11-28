@@ -1,7 +1,7 @@
 {
   "name": "playwright-cli-headed",
   "description": "PreToolUse hook that auto-injects --headed into `playwright-cli open` invocations in Bash/PowerShell commands and recommends a standard viewport size",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "author": {
     "name": "Pedro Paulo Vezza Campos",
     "email": "pedro@vezza.com.br"
@@ -9,6 +9,7 @@
   "homepage": "https://go.vza.net/agent-plugins/playwright-cli-headed/docs",
   "repository": "https://github.com/pedropaulovc/agent-plugins",
   "license": "MIT",
+  "hooks": "./hooks/hooks-claude.json",
   "keywords": [
     "hook",
     "playwright",

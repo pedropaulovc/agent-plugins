@@ -85,14 +85,14 @@ jobs:
               echo "::error file=$package::package version $package_version does not match plugin version $claude_version"
               fail=1
             fi
-            codex_manifest="$plugin_dir/.codex-plugin/plugin.json"
-            if [[ -f $codex_manifest ]]; then
-              codex_version=$(jq -r .version "$codex_manifest")
-              if [[ $codex_version != "$claude_version" ]]; then
-                echo "::error file=$codex_manifest::Codex version $codex_version does not match Claude version $claude_version"
+            for manifest in "$plugin_dir/.codex-plugin/plugin.json" "$plugin_dir/.antigravity-plugin/plugin.json"; do
+              [[ -f $manifest ]] || continue
+              manifest_version=$(jq -r .version "$manifest")
+              if [[ $manifest_version != "$claude_version" ]]; then
+                echo "::error file=$manifest::$manifest version $manifest_version does not match Claude version $claude_version"
                 fail=1
               fi
-            fi
+            done
           done
           exit $fail
 
@@ -125,4 +125,4 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Test native hook implementations
-        run: cargo test -p memory-to-repo
+        run: cargo test -p memory-to-repo -p mediocrity-detector -p unrelated-issue-detector -p playwright-cli-headed

@@ -12,15 +12,17 @@ A Rust Stop hook that detects hedging language in the current turn ("for now", "
 python3 hooks/build-hooks.py
 ```
 
-## Codex and OpenCode support
+## Codex, OpenCode, and Antigravity CLI support
 
-Works in both. The `Stop` hook parses both Claude Code transcripts and Codex rollout logs, scanning the full final turn.
+Works in all three. The `Stop` hook parses Claude Code transcripts, Codex rollout logs, and Antigravity CLI (`agy`) `transcript_full.jsonl` logs, scanning the full final turn.
 
 OpenCode runs the same binary when a session becomes idle and submits at most one synthetic corrective prompt, matching the original Stop-hook loop guard.
 
+Antigravity CLI loads the native `.antigravity-plugin/` manifest and the root `hooks.json`; install it with `agy plugin install https://github.com/pedropaulovc/agent-plugins/tree/main/plugins/mediocrity-detector`. The hook answers with `decision: "continue"`, which `agy` injects as a system message before the agent continues once.
+
 ## Operations and data
 
-The local Stop hook reads the transcript or rollout log supplied by Claude Code or Codex.
+The local Stop hook reads the transcript or rollout log supplied by Claude Code, Codex, or Antigravity CLI.
 It scans the current turn's assistant text and supported file-edit content for a fixed
 set of shortcut phrases and code markers. A match is returned to the host as a
 stop-blocking reason.

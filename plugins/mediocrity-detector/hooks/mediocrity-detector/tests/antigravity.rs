@@ -1,0 +1,64 @@
+//! Runs the hook binary against real Antigravity CLI (agy) captures: the exact
+//! stdin/stdout contract `agy` uses for plugin Stop hooks.
+
+use serde_json::{json, Value};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+const AGY_STOP: &str = include_str!("fixtures/antigravity-stop.json");
+const AGY_TRANSCRIPT: &str = include_str!("fixtures/antigravity-transcript.jsonl");
+
+fn run_hook(stdin_json: &str) -> String {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mediocrity-detector"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn hook binary");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(stdin_json.as_bytes())
+        .expect("write stdin");
+    let out = child.wait_with_output().expect("wait");
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).expect("utf8 stdout")
+}
+
+/// The captured Stop payload, pointed at a private copy of the captured
+/// transcript under a conversation ID unique to this test.
+fn stop_payload(test: &str) -> (Value, std::path::PathBuf) {
+    let id = format!("agy-test-{}-{}", std::process::id(), test);
+    let transcript = std::env::temp_dir().join(format!("{id}.jsonl"));
+    std::fs::write(&transcript, AGY_TRANSCRIPT).expect("write transcript");
+    let mut payload: Value = serde_json::from_str(AGY_STOP).expect("parse payload");
+    payload["conversationId"] = json!(id);
+    payload["transcriptPath"] = json!(transcript.to_str().unwrap());
+    (payload, transcript)
+}
+
+#[test]
+fn hedging_reply_continues_the_turn_with_a_report_request() {
+    let (payload, transcript) = stop_payload("hedge");
+    let stdout = run_hook(&payload.to_string());
+    std::fs::remove_file(transcript).ok();
+
+    let response: Value = serde_json::from_str(stdout.trim()).expect("JSON response");
+    assert_eq!(response["decision"], "continue");
+    let reason = response["reason"].as_str().unwrap();
+    assert!(reason.contains("placeholder"), "{reason}");
+    assert!(reason.contains("for now"), "{reason}");
+    // The earlier turn's TODO is out of scope for this stop (the fixed guidance
+    // text mentions TODO, so match the quoted finding).
+    assert!(!reason.contains("\"TODO\""), "{reason}");
+}
+
+#[test]
+fn stop_hook_continuation_is_silent() {
+    let (mut payload, transcript) = stop_payload("continuation");
+    payload["executionNum"] = json!(1);
+    let stdout = run_hook(&payload.to_string());
+    std::fs::remove_file(transcript).ok();
+    assert!(stdout.is_empty(), "{stdout:?}");
+}

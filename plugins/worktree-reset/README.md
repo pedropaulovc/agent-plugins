@@ -35,8 +35,9 @@ When the checkout contains the relevant files, it runs `npm install`, `go mod do
 Shared reset safety, arguments, and script-invocation rules live in `SKILL.md`; sibling
 files describe harness-specific teardown and user-interaction APIs. Claude Code reads
 `claude.md`. If the current system context mentions `omp://`, Oh My Pi is running and reads
-`omp.md` instead. Codex and OpenCode read their respective files and skip Claude-only
-state tools while handling background terminals through their own harness mechanisms.
+`omp.md` instead. Codex, OpenCode, and Antigravity CLI (`agy`) read their respective
+files (`antigravity.md` for `agy`) and skip Claude-only state tools while handling
+background terminals through their own harness mechanisms.
 
 ## Plugin resources
 

@@ -98,6 +98,16 @@ fn extract_assistant_text(entry: &Value) -> String {
     let role = entry.get("role").and_then(|v| v.as_str()).unwrap_or("");
     let msg_type = entry.get("type").and_then(|v| v.as_str()).unwrap_or("");
 
+    // Antigravity `transcript_full.jsonl`: the model's reply is a
+    // `PLANNER_RESPONSE` step whose `content` is the reply text.
+    if msg_type == "PLANNER_RESPONSE" {
+        return entry
+            .get("content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+    }
+
     // Codex rollout: an assistant message is a `response_item` whose `payload`
     // carries `role:"assistant"` and a `content` array of `output_text` blocks.
     if msg_type == "response_item" {
@@ -249,6 +259,90 @@ fn extract_phrase(text: &str, match_start: usize, match_len: usize) -> String {
     format!("{}{}{}", prefix, snippet, suffix)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Harness {
+    /// Claude Code and Codex: snake_case payloads (`stop_hook_active`,
+    /// `session_id`, `transcript_path`).
+    ClaudeOrCodex,
+    /// Antigravity CLI (`agy`): camelCase payloads (`hookEventName`,
+    /// `conversationId`, `transcriptPath`).
+    Antigravity,
+}
+
+impl Harness {
+    fn detect(data: &Value) -> Self {
+        if data.get("hookEventName").is_some() {
+            Harness::Antigravity
+        } else {
+            Harness::ClaudeOrCodex
+        }
+    }
+
+    fn session_key(self) -> &'static str {
+        match self {
+            Harness::ClaudeOrCodex => "session_id",
+            Harness::Antigravity => "conversationId",
+        }
+    }
+
+    fn transcript_key(self) -> &'static str {
+        match self {
+            Harness::ClaudeOrCodex => "transcript_path",
+            Harness::Antigravity => "transcriptPath",
+        }
+    }
+}
+
+/// True when this stop must not be blocked: the stop was already blocked once
+/// this turn, or (Antigravity) the loop ended for a reason other than a normal
+/// reply, such as `USER_CANCELED`, `ERROR`, or an invocation limit. Claude Code
+/// and Codex report `stop_hook_active`. Antigravity documents
+/// `continuationActive`, but agy 1.5 reports it as `false` during the
+/// continuation while `executionNum` (reset per user turn) counts the executor
+/// runs, so either signal counts.
+fn skip_stop(data: &Value, harness: Harness) -> bool {
+    match harness {
+        Harness::ClaudeOrCodex => data
+            .get("stop_hook_active")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        Harness::Antigravity => {
+            data.get("continuationActive").and_then(|v| v.as_bool()) == Some(true)
+                || data
+                    .get("executionNum")
+                    .and_then(|v| v.as_u64())
+                    .is_some_and(|n| n > 0)
+                || data
+                    .get("terminationReason")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|r| r != "NO_TOOL_CALL")
+        }
+    }
+}
+
+/// Claude Code and Codex block a stop with `decision:"block"`; Antigravity
+/// re-enters the loop only for `decision:"continue"` and injects `reason` as a
+/// system message. Each harness names its own question tool.
+fn block_response(harness: Harness, list: &str) -> Value {
+    let (decision, question_tool) = match harness {
+        Harness::ClaudeOrCodex => ("block", "AskUserQuestion"),
+        Harness::Antigravity => ("continue", "ask_question"),
+    };
+    let reason = format!(
+        "Dismissal language detected in this turn:\n{}\n\n\
+         Before moving on, explicitly report to the user each issue you dismissed. \
+         For each: (1) the exact symptom (error message, failing test, unexpected \
+         behavior), (2) the evidence it is pre-existing or unrelated (commit hash, \
+         line on main, a repro on main), (3) what you would investigate further if \
+         asked. Be specific — the user needs to make an informed judgement call.\n\n\
+         Recommended: if this is a true positive, use the {} tool to \
+         offer options such as: start the fix in a separate worktree; pause current \
+         work and fix the issue here immediately; or log the issue and proceed.",
+        list, question_tool
+    );
+    json!({"decision": decision, "reason": reason})
+}
+
 fn main() {
     let mut input = String::new();
     if io::stdin().read_to_string(&mut input).is_err() {
@@ -259,29 +353,20 @@ fn main() {
         Ok(v) => v,
         Err(_) => process::exit(0),
     };
-
-    // Loop guard: if we already blocked a stop this turn, Claude is now
-    // producing its evidence report — which echoes the dismissal phrases. Let
-    // it stop rather than re-trigger on its own report.
-    if input_data
-        .get("stop_hook_active")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-    {
-        process::exit(0);
-    }
+    let harness = Harness::detect(&input_data);
 
     let session_id = input_data
-        .get("session_id")
+        .get(harness.session_key())
         .and_then(|v| v.as_str())
         .unwrap_or("unknown");
 
-    let transcript_path = match input_data.get("transcript_path").and_then(|v| v.as_str()) {
+    let transcript_path = match input_data
+        .get(harness.transcript_key())
+        .and_then(|v| v.as_str())
+    {
         Some(p) if !p.is_empty() => p,
         _ => process::exit(0),
     };
-
-    let last_offset = read_offset(session_id);
 
     // Read only new transcript content since last check.
     let mut file = match fs::File::open(transcript_path) {
@@ -293,6 +378,17 @@ fn main() {
         Ok(s) => s,
         Err(_) => process::exit(0),
     };
+
+    // Loop guard: if we already blocked a stop this turn, the agent is now
+    // producing its evidence report — which echoes the dismissal phrases. Let
+    // it stop rather than re-trigger on its own report, and mark the report
+    // as scanned so the next turn does not flag it either.
+    if skip_stop(&input_data, harness) {
+        save_offset(session_id, current_size);
+        process::exit(0);
+    }
+
+    let last_offset = read_offset(session_id);
 
     if current_size <= last_offset {
         process::exit(0);
@@ -335,20 +431,8 @@ fn main() {
         .map(|f| format!("  - {}", f))
         .collect::<Vec<_>>()
         .join("\n");
-    let reason = format!(
-        "Dismissal language detected in this turn:\n{}\n\n\
-         Before moving on, explicitly report to the user each issue you dismissed. \
-         For each: (1) the exact symptom (error message, failing test, unexpected \
-         behavior), (2) the evidence it is pre-existing or unrelated (commit hash, \
-         line on main, a repro on main), (3) what you would investigate further if \
-         asked. Be specific — the user needs to make an informed judgement call.\n\n\
-         Recommended: if this is a true positive, use the AskUserQuestion tool to \
-         offer options such as: start the fix in a separate worktree; pause current \
-         work and fix the issue here immediately; or log the issue and proceed.",
-        list
-    );
 
-    println!("{}", json!({"decision": "block", "reason": reason}));
+    println!("{}", block_response(harness, &list));
 }
 
 // ---------------------------------------------------------------------------
@@ -362,10 +446,10 @@ mod tests {
 
     #[test]
     fn windows_hook_command_uses_explicit_powershell_launcher() {
-        let hooks_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hooks.json");
+        let hooks_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hooks-claude.json");
         let hooks: Value =
-            serde_json::from_str(&fs::read_to_string(hooks_path).expect("read hooks.json"))
-                .expect("parse hooks.json");
+            serde_json::from_str(&fs::read_to_string(hooks_path).expect("read hooks-claude.json"))
+                .expect("parse hooks-claude.json");
 
         let command = hooks["hooks"]["Stop"][0]["hooks"][0]["commandWindows"]
             .as_str()
@@ -375,6 +459,92 @@ mod tests {
             command,
             r#"powershell.exe -NoLogo -NoProfile -NonInteractive -Command "if ([Environment]::GetEnvironmentVariable('PLUGIN_ROOT')) { & (Join-Path ([Environment]::GetEnvironmentVariable('PLUGIN_ROOT')) 'hooks\bin\unrelated-issue-detector.exe') } else { & (Join-Path ([Environment]::GetEnvironmentVariable('CLAUDE_PLUGIN_ROOT')) 'hooks\bin\unrelated-issue-detector.exe') }""#
         );
+    }
+
+    // -- Antigravity CLI (agy) ----------------------------------------------
+    //
+    // Fixtures are real agy 1.5 captures with paths and injected context
+    // sanitized.
+
+    const AGY_STOP: &str = include_str!("../tests/fixtures/antigravity-stop.json");
+    const AGY_TRANSCRIPT: &str = include_str!("../tests/fixtures/antigravity-transcript.jsonl");
+
+    #[test]
+    fn antigravity_hook_runs_platform_launcher_from_plugin_root() {
+        // agy reads hooks.json only from the plugin root and runs it with
+        // `cmd /c` on Windows and `sh -c` elsewhere, in the plugin folder. The
+        // quoted relative path is valid in both: cmd resolves `run.cmd`, sh
+        // runs the `run` script, which exits quietly off Linux x86_64.
+        let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let hooks: Value = serde_json::from_str(
+            &fs::read_to_string(plugin_root.join("hooks.json")).expect("read hooks.json"),
+        )
+        .expect("parse hooks.json");
+
+        let handler = &hooks["unrelated-issue-detector"]["Stop"][0];
+        assert_eq!(handler["command"], r#""./hooks/run""#);
+        let run = fs::read_to_string(plugin_root.join("hooks/run")).expect("read hooks/run");
+        assert!(run.contains(r#"Linux-x86_64) exec "$(dirname "$0")/bin/unrelated-issue-detector""#));
+        assert!(run.contains("*) exit 0"));
+        let run_cmd = fs::read_to_string(plugin_root.join("hooks/run.cmd")).expect("read run.cmd");
+        assert_eq!(run_cmd.trim_end(), r#"@"%~dp0bin\unrelated-issue-detector.exe""#);
+    }
+
+    #[test]
+    fn antigravity_stop_payload_and_skip_conditions() {
+        let data: Value = serde_json::from_str(AGY_STOP).unwrap();
+        assert_eq!(Harness::detect(&data), Harness::Antigravity);
+        assert!(!skip_stop(&data, Harness::Antigravity));
+
+        // agy 1.5 leaves continuationActive false during a Stop-hook
+        // continuation; executionNum is what advances.
+        let mut continued = data.clone();
+        continued["executionNum"] = json!(1);
+        assert!(skip_stop(&continued, Harness::Antigravity));
+        let mut continued = data.clone();
+        continued["continuationActive"] = json!(true);
+        assert!(skip_stop(&continued, Harness::Antigravity));
+
+        // Only a normal reply may be blocked, never a cancel, error, or limit.
+        for reason in ["USER_CANCELED", "ERROR", "MAX_INVOCATIONS"] {
+            let mut ended = data.clone();
+            ended["terminationReason"] = json!(reason);
+            assert!(skip_stop(&ended, Harness::Antigravity), "{reason}");
+        }
+
+        let claude = json!({"session_id": "s", "stop_hook_active": true});
+        assert_eq!(Harness::detect(&claude), Harness::ClaudeOrCodex);
+        assert!(skip_stop(&claude, Harness::ClaudeOrCodex));
+    }
+
+    #[test]
+    fn antigravity_transcript_reply_is_scanned_and_request_is_not() {
+        let mut findings = Vec::new();
+        let mut seen = HashSet::new();
+        let mut user_text = String::new();
+        for line in AGY_TRANSCRIPT.lines() {
+            let entry: Value = serde_json::from_str(line).unwrap();
+            if entry["type"] == "USER_INPUT" {
+                user_text = extract_assistant_text(&entry);
+            }
+            scan_text(&extract_assistant_text(&entry), &mut findings, &mut seen);
+        }
+        // The request quotes the same sentence; only the reply may count.
+        assert!(user_text.is_empty());
+        assert!(findings.iter().any(|f| f.contains("pre-existing issue")), "{findings:?}");
+        assert!(findings.iter().any(|f| f.contains("unrelated to this change")), "{findings:?}");
+        assert_eq!(findings.len(), 2, "{findings:?}");
+    }
+
+    #[test]
+    fn block_response_matches_each_harness() {
+        let agy = block_response(Harness::Antigravity, "  - x");
+        assert_eq!(agy["decision"], "continue");
+        assert!(agy["reason"].as_str().unwrap().contains("ask_question"));
+
+        let claude = block_response(Harness::ClaudeOrCodex, "  - x");
+        assert_eq!(claude["decision"], "block");
+        assert!(claude["reason"].as_str().unwrap().contains("AskUserQuestion"));
     }
 
     // -- Codex rollout transcript format ------------------------------------

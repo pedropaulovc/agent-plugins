@@ -1,6 +1,6 @@
 {
   "name": "unrelated-issue-detector",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "description": "Stop hook that detects when the agent dismisses issues as unrelated or pre-existing and asks for evidence on each dismissal",
   "author": {
     "name": "Pedro Paulo Vezza Campos",
@@ -14,7 +14,7 @@
     "code-quality",
     "diligence"
   ],
-  "hooks": "./hooks/hooks.json",
+  "hooks": "./hooks/hooks-claude.json",
   "interface": {
     "displayName": "Unrelated Issue Detector"
   }

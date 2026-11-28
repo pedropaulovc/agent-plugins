@@ -21,8 +21,9 @@ inventory exposes all three required watch-pr MCP tools:
 - `unwatch_pr`
 
 If any tool is unavailable, tell the user to authenticate the watch-pr MCP server with
-`/mcp reauth plugin:watch-pr:watch-pr`, then stop and wait. Do not continue until the
-root tool inventory exposes all three tools. Do not invoke Claude CLI, another client,
+`/mcp reauth plugin:watch-pr:watch-pr` (in Antigravity CLI: open `/plugin`, expand
+watch-pr under Installed, and choose Sign in), then stop and wait. Do not continue until
+the root tool inventory exposes all three tools. Do not invoke Claude CLI, another client,
 another MCP transport, or any polling path as a workaround.
 
 ## Root-session boundary
@@ -47,6 +48,10 @@ SSE connection is healthy. Permanent connection errors terminate the process on 
 Sustained transient failures emit a bounded stderr warning while retries continue.
 
 ## Start watching
+
+In Antigravity CLI (`agy`), stop here: do not call `watch_pr` or `unwatch_pr`. Report
+that same-session watching is unavailable in Antigravity CLI (see
+[Antigravity CLI](#antigravity-cli)).
 
 1. Resolve the pull request with `gh pr view`. If no argument was supplied, resolve the
    current branch:
@@ -176,6 +181,17 @@ event ID to decide whether to fix the launch, refresh the capability, or stop wa
 Do not use asynchronous Bash, recurring `hub wait`, job polling, or a second process
 while the current watcher is running.
 Before restarting this name, stop any live process under it and confirm termination.
+
+### Antigravity CLI
+
+Antigravity CLI (`agy`) cannot host the watcher. A background `run_command` wakes the
+agent only when its process exits, never for intermediate output, and its subagents run
+commands the same way, so a nonterminal event would sit unread until the PR finishes.
+Do not launch the watcher, a watcher subagent, `schedule` timers, or `manage_task`
+status polling as a substitute, and do not call `watch_pr` or `unwatch_pr`: another
+client sharing the MCP credential may already watch this PR. Report that same-session
+watching is unavailable in Antigravity CLI. The watch-pr MCP tools remain available for
+on-demand checks the user requests.
 
 ### Other or uncertain harnesses
 

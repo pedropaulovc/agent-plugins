@@ -1,0 +1,17 @@
+{
+  "name": "unrelated-issue-detector",
+  "version": "0.5.0",
+  "description": "Stop hook that detects when the agent dismisses issues as unrelated or pre-existing and asks for evidence on each dismissal",
+  "author": {
+    "name": "Pedro Paulo Vezza Campos"
+  },
+  "homepage": "https://go.vza.net/agent-plugins/unrelated-issue-detector/docs",
+  "repository": "https://github.com/pedropaulovc/agent-plugins",
+  "license": "MIT",
+  "keywords": [
+    "hook",
+    "code-quality",
+    "diligence"
+  ],
+  "logo": "icon.svg"
+}

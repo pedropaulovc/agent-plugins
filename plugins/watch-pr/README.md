@@ -8,7 +8,8 @@ reads its event feed and keeps the PR lifecycle attached to that agent session.
 
 The root tool inventory must expose `watch_pr`, `get_pr`, and
 `unwatch_pr`. If any tool is missing, authenticate the server with
-`/mcp reauth plugin:watch-pr:watch-pr`. Claude CLI, another MCP client, and polling are
+`/mcp reauth plugin:watch-pr:watch-pr` (Antigravity CLI: open `/plugin`, expand watch-pr
+under Installed, and choose Sign in). Claude CLI, another MCP client, and polling are
 not supported substitutes.
 
 The hosted service is documented as handling GitHub webhooks, periodic reconciliation,
@@ -69,6 +70,9 @@ another client using that credential can cancel this watch by calling `unwatch_p
 - Codex and other agent harnesses use one long-lived watcher subagent.
 - Oh My Pi uses one `hub(op: "start")` process with `monitorUrl` as the script's only
   argument. No readiness pattern is required because an idle watcher emits nothing.
+- Antigravity CLI (`agy`) cannot host a watcher: a background command wakes the agent
+  only when it exits, not when it prints an event, so the skill reports that
+  same-session watching is unavailable there instead of polling.
 
 Prefer retaining the same watcher through intermediate events. Before replacing it,
 confirm the old process is stopped. Local launch errors can reuse a still-valid URL.
@@ -77,8 +81,10 @@ For HTTP 401, 403, or 404, preserve the last event ID in `cursor` on a new URL f
 replacements. Do not rearm after other permanent HTTP errors. After a cursorless gap,
 reconcile once with `get_pr`. Never run duplicate watchers or substitute recurring polling.
 
-Claude Code and Codex load the remote server from the inline plugin manifest. The
-OpenCode adapter registers the same endpoint and `/watch-pr` command. Aggregate
+Claude Code and Codex load the remote server from the inline plugin manifest, and
+Antigravity CLI from the root `mcp_config.json` of the native `.antigravity-plugin/`
+layout (`agy plugin install https://github.com/pedropaulovc/agent-plugins/tree/main/plugins/watch-pr`).
+The OpenCode adapter registers the same endpoint and `/watch-pr` command. Aggregate
 OpenCode installs can set `mcp.watch-pr.enabled` to `false`; the adapter preserves an
 existing MCP entry.
 

@@ -13,7 +13,9 @@ python3 hooks/build-hooks.py
 
 ## Runtime and data handling
 
-Claude Code and Codex run the Stop hook on Linux and Windows. It reads the host-provided local transcript from the last saved byte offset, scans assistant text only, and stores a numeric offset in the operating system's temporary directory. On a phrase match it returns a short surrounding excerpt and evidence request to the same agent session. It does not inspect project files or call an issue-tracking service.
+Claude Code, Codex, and Antigravity CLI (`agy`) run the Stop hook on Linux and Windows. It reads the host-provided local transcript from the last saved byte offset, scans assistant text only, and stores a numeric offset in the operating system's temporary directory. On a phrase match it returns a short surrounding excerpt and evidence request to the same agent session. It does not inspect project files or call an issue-tracking service.
+
+Antigravity CLI loads the native `.antigravity-plugin/` manifest and the root `hooks.json`; install it with `agy plugin install https://github.com/pedropaulovc/agent-plugins/tree/main/plugins/unrelated-issue-detector`. The hook answers with `decision: "continue"`, which `agy` injects as a system message before the agent continues once.
 
 OpenCode checks the current turn when the session becomes idle, stages session text in a temporary file, and submits a corrective prompt to that same session if a phrase matches. The temporary staging files are removed afterward. The runtime has no configured external network endpoint; prompts and project context continue to be handled by the coding-agent host under its own terms.
 

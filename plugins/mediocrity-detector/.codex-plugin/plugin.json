@@ -1,6 +1,6 @@
 {
   "name": "mediocrity-detector",
-  "version": "0.4.6",
+  "version": "0.5.0",
   "description": "Stop hook that detects hedging language suggesting shortcuts or deferred work and prompts the agent to surface assumptions",
   "author": {
     "name": "Pedro Paulo Vezza Campos",
@@ -14,7 +14,7 @@
     "code-quality",
     "diligence"
   ],
-  "hooks": "./hooks/hooks.json",
+  "hooks": "./hooks/hooks-claude.json",
   "interface": {
     "displayName": "Mediocrity Detector"
   }

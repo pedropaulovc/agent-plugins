@@ -1,6 +1,6 @@
 # agent-plugins
 
-A collection of Claude Code, OpenAI Codex, OpenCode, Oh My Pi (OMP), and DeepSeek Harness plugins for engineering work, GitHub workflows, Windows tooling, and SolidWorks development.
+A collection of Claude Code, OpenAI Codex, OpenCode, Oh My Pi (OMP), Antigravity CLI, and DeepSeek Harness plugins for engineering work, GitHub workflows, Windows tooling, and SolidWorks development.
 
 ## Installation
 
@@ -37,6 +37,16 @@ Install the collection by adding its Git package to the `plugin` array in `openc
 ```
 
 Restart OpenCode after changing the config. The package registers the bundled skills, commands, lifecycle hooks, and tool hooks. The [OpenCode guide](docs/opencode.md) covers selective local installs, platform support, and hook mappings.
+
+### Antigravity CLI
+
+Plugins with a `.antigravity-plugin/` manifest install natively from their GitHub folder:
+
+```bash
+agy plugin install https://github.com/pedropaulovc/agent-plugins/tree/main/plugins/<plugin-name>
+```
+
+Supported: `mediocrity-detector`, `unrelated-issue-detector`, `playwright-cli-headed`, `watch-pr`, `worktree-reset`, `cloudflare-temp-accounts`, and `developing-solidworks`. `agy` resolves `<plugin>@<marketplace>` only against marketplaces its service publishes, and `agy plugin link` accepts only those, so this repository cannot be added as an `agy` marketplace. Sign in to the `watch-pr` MCP server from `/plugin`; `agy` cannot host its same-session watcher because a background command wakes the agent only when it exits.
 
 ### DeepSeek Harness
 
@@ -96,7 +106,7 @@ These plugins target specific tools, workflows, or the author's setup. Some requ
 | [omp-persist-system-prompt](plugins/omp-persist-system-prompt) | OMP Extension | Makes effective system prompts and provider tool context available for transcript indexing |
 | [dsh-context-details](plugins/dsh-context-details) | DSH Plugin | Adds per-tool and per-skill token estimates to the composer context usage menu |
 | [command-chain-separator](plugins/command-chain-separator) | Hook | Adds a visible separator between Bash commands joined by `&&` or `;` so each command's output is easy to read |
-| [developing-solidworks](plugins/developing-solidworks) | Skill + Command | Guides C# development against the SolidWorks .NET COM API |
+| [developing-solidworks](plugins/developing-solidworks) | Skills | Guides C# development against the SolidWorks .NET COM API |
 | [developing-solidworks-mcp](plugins/developing-solidworks-mcp) | MCP Server + Skill | Searches SolidWorks XMLDoc and retrieves type, enum, example, and guide records |
 | [gstack-entrepreneur](plugins/gstack-entrepreneur) | Skills | Provides gstack's no-code entrepreneurship skills for idea validation, market research, and strategy |
 | [no-fetch](plugins/no-fetch) | Hook | Blocks `WebFetch` and redirects requests to separately configured Firecrawl and Browserbase MCP servers |

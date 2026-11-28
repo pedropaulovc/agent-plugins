@@ -1,6 +1,6 @@
 ## Plugins
 
-- Any changes to plugin code must also bump the plugin's version in its `plugin.json`, NOT the marketplace version. Plugins that also ship a `.codex-plugin/plugin.json` (all except `no-fetch`) must keep that manifest's `version` in sync with `.claude-plugin/plugin.json`.
+- Any changes to plugin code must also bump the plugin's version in its `plugin.json`, NOT the marketplace version. Plugins that also ship a `.codex-plugin/plugin.json` (all except `no-fetch`) or an `.antigravity-plugin/plugin.json` must keep those manifests' `version` in sync with `.claude-plugin/plugin.json`.
 - When adding, renaming, or removing a plugin, update the "All plugins" table in `README.md` and both marketplace files: `.claude-plugin/marketplace.json` for Claude Code and `.agents/plugins/marketplace.json` for Codex. Omit `no-fetch` from the Codex marketplace because Codex routes web access through a hosted `web_search` tool that hooks cannot intercept. Skip these updates only if the user explicitly says so.
 - A skill marked `disable-model-invocation: true` in Claude Code must also ship `skills/<name>/agents/openai.yaml` with `policy.allow_implicit_invocation: false` when the plugin is exposed to Codex. Codex ignores the Claude frontmatter and enables implicit invocation by default. This rule currently applies to `worktree-reset/reset`, `gh-issue/issue`, and `pr-comments/comments`.
 - When bumping the `superpowers` plugin version, also run:
@@ -13,6 +13,14 @@
   python3 plugins/<plugin>/hooks/build-hooks.py
   ```
   Cross-compiles the Rust binary for Linux x86_64 and Windows x86_64.
+
+### Antigravity CLI (`agy`)
+
+- A plugin with `.antigravity-plugin/plugin.json` loads natively: `agy` ignores `.claude-plugin/` and reads `hooks.json`, `mcp_config.json`, and `skills/` only from the plugin root. Keep Claude Code and Codex hook config at `hooks/hooks-claude.json` (declared by both manifests' `hooks` field), because `agy plugin validate --strict` fails on a `hooks/hooks.json` or `commands/` it would never load. Check each changed plugin with `agy plugin validate plugins/<plugin> --strict`.
+- `agy` runs hook commands with `cmd /c` on Windows and `sh -c` elsewhere, in the plugin folder, and ignores `commandWindows`. Point `hooks.json` at `"./hooks/run"`: `cmd` resolves the sibling `hooks/run.cmd`, which runs `bin\<plugin>.exe`; `sh` runs the executable `hooks/run` script, which execs `bin/<plugin>` only on Linux x86_64 and exits 0 elsewhere. A failing `PreToolUse` hook blocks the tool call, so the launcher must stay quiet where no binary ships.
+- `agy` hook payloads are camelCase (`hookEventName`, `transcriptPath`, `conversationId`, `toolCall`). A Stop hook continues the turn with `{"decision":"continue","reason":...}`; it fires for every `terminationReason`, so act only on `NO_TOOL_CALL`. In agy 1.5 `continuationActive` stays `false` during that continuation while the per-turn `executionNum` advances, so loop guards check both. A `PreToolUse` reply without a `decision`, or with an empty one, denies the call; print nothing to leave the call alone.
+- `agy` honors `disable-model-invocation: true` in skill frontmatter.
+- `agy` cannot add third-party marketplaces; `<plugin>@<marketplace>` and `agy plugin link` resolve only service-published ones.
 
 ## Documentation boundaries
 
