@@ -3,7 +3,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "\"./hooks/bin/unrelated-issue-detector\"",
+        "command": "\"./hooks/run\"",
         "timeout": 60
       }
     ]

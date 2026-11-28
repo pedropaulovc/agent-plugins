@@ -125,4 +125,4 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Test native hook implementations
-        run: cargo test -p memory-to-repo
+        run: cargo test -p memory-to-repo -p mediocrity-detector -p unrelated-issue-detector -p playwright-cli-headed

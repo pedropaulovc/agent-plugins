@@ -15,6 +15,9 @@ is a **Windows / PowerShell** task.
 Before running the script, determine the absolute path of the sibling
 `developing-solidworks` skill directory and pass it to the script as `-TargetDir`:
 
+- If this skill was invoked with a skill-directory argument (for example
+  `/download-solidworks-docs <skill-dir>` or `Skill(..., args="<skill-dir>")`), use
+  that path and skip the steps below.
 - This skill's own file lives at `skills/download-solidworks-docs/SKILL.md` under
   the plugin root. Its sibling — the main skill — is `skills/developing-solidworks/`
   under the same plugin root. Resolve that absolute path from this skill's location

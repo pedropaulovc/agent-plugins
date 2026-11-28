@@ -85,7 +85,7 @@ fn main() {
     }
 
     if antigravity {
-        if let Some(response) = antigravity_response(analysis.rewrites, bypass_rewrite, analysis.command) {
+        if let Some(response) = antigravity_response(analysis.rewrites, analysis.command) {
             println!("{}", response);
         }
         process::exit(0);
@@ -136,13 +136,13 @@ fn main() {
 /// A rewrite uses `decision:"ask"` with `overwrite` so the user approves the
 /// rewritten command (`--dangerously-skip-permissions` still auto-approves);
 /// `"allow"` would launder the changed command past the approval gate.
-fn antigravity_response(rewrites: usize, bypass_rewrite: bool, command: String) -> Option<Value> {
+fn antigravity_response(rewrites: usize, command: String) -> Option<Value> {
     if rewrites == 0 {
         return None;
     }
     Some(json!({
         "decision": "ask",
-        "reason": build_context(rewrites, bypass_rewrite),
+        "reason": rewrite_context(rewrites, "the run_command `toolSummary`"),
         "overwrite": { "CommandLine": command },
     }))
 }
@@ -253,11 +253,7 @@ const RESIZE_TIP: &str =
 
 fn build_context(rewrites: usize, bypass_rewrite: bool) -> String {
     if rewrites > 0 {
-        let plural = if rewrites == 1 { "" } else { "s" };
-        return format!(
-            "playwright-cli-headed: added `--headed` to {} `playwright-cli open` invocation{} (rule: playwright-cli open must always run --headed so the browser is visible). To bypass rewriting, add [no-rewrite] to the tool description. {}",
-            rewrites, plural, RESIZE_TIP
-        );
+        return rewrite_context(rewrites, "the tool description");
     }
 
     if bypass_rewrite {
@@ -270,6 +266,15 @@ fn build_context(rewrites: usize, bypass_rewrite: bool) -> String {
     format!(
         "playwright-cli-headed: detected `playwright-cli open` (already has --headed). {}",
         RESIZE_TIP
+    )
+}
+
+/// `bypass_field` names where the harness takes the `[no-rewrite]` marker.
+fn rewrite_context(rewrites: usize, bypass_field: &str) -> String {
+    let plural = if rewrites == 1 { "" } else { "s" };
+    format!(
+        "playwright-cli-headed: added `--headed` to {} `playwright-cli open` invocation{} (rule: playwright-cli open must always run --headed so the browser is visible). To bypass rewriting, add [no-rewrite] to {}. {}",
+        rewrites, plural, bypass_field, RESIZE_TIP
     )
 }
 

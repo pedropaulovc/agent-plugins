@@ -37,13 +37,22 @@ fn payload_with(command: &str, summary: &str) -> Value {
 
 #[test]
 fn hook_is_registered_for_run_command_at_plugin_root() {
-    let hooks_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hooks.json");
-    let hooks: Value =
-        serde_json::from_str(&std::fs::read_to_string(hooks_path).expect("read hooks.json"))
-            .expect("parse hooks.json");
+    // agy runs the command with `cmd /c` on Windows (resolving `run.cmd`) and
+    // `sh -c` elsewhere (the `run` script, which exits quietly off Linux
+    // x86_64 so a missing binary never blocks run_command).
+    let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let hooks: Value = serde_json::from_str(
+        &std::fs::read_to_string(plugin_root.join("hooks.json")).expect("read hooks.json"),
+    )
+    .expect("parse hooks.json");
     let group = &hooks["playwright-cli-headed"]["PreToolUse"][0];
     assert_eq!(group["matcher"], "run_command");
-    assert_eq!(group["hooks"][0]["command"], r#""./hooks/bin/playwright-cli-headed""#);
+    assert_eq!(group["hooks"][0]["command"], r#""./hooks/run""#);
+    let run = std::fs::read_to_string(plugin_root.join("hooks/run")).expect("read hooks/run");
+    assert!(run.contains(r#"Linux-x86_64) exec "$(dirname "$0")/bin/playwright-cli-headed""#));
+    assert!(run.contains("*) exit 0"));
+    let run_cmd = std::fs::read_to_string(plugin_root.join("hooks/run.cmd")).expect("read run.cmd");
+    assert_eq!(run_cmd.trim_end(), r#"@"%~dp0bin\playwright-cli-headed.exe""#);
 }
 
 #[test]
@@ -57,7 +66,9 @@ fn captured_open_is_rewritten_for_user_approval() {
         response["overwrite"],
         json!({"CommandLine": "playwright-cli open --headed https://example.com"})
     );
-    assert!(response["reason"].as_str().unwrap().contains("--headed"));
+    let reason = response["reason"].as_str().unwrap();
+    assert!(reason.contains("--headed"), "{reason}");
+    assert!(reason.contains("[no-rewrite] to the run_command `toolSummary`"), "{reason}");
     assert!(response.get("hookSpecificOutput").is_none());
 }
 

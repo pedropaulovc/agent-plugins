@@ -1,0 +1,8 @@
+#!/bin/sh
+# Antigravity CLI launcher for hooks.json; cmd.exe resolves the sibling run.cmd.
+# Only Linux x86_64 has a bundled binary. Exit quietly elsewhere: a failing hook
+# would otherwise block the agent.
+case "$(uname -s 2>/dev/null)-$(uname -m 2>/dev/null)" in
+  Linux-x86_64) exec "$(dirname "$0")/bin/unrelated-issue-detector" ;;
+  *) exit 0 ;;
+esac

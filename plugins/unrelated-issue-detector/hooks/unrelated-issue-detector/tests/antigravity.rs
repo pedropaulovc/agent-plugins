@@ -71,3 +71,41 @@ fn stop_hook_continuation_is_silent() {
     std::fs::remove_file(offset_file(&payload)).ok();
     assert!(stdout.is_empty(), "{stdout:?}");
 }
+
+/// The continuation's evidence report repeats the dismissal; neither that
+/// stop nor the next clean turn may flag it.
+#[test]
+fn continuation_report_is_not_flagged_in_the_next_turn() {
+    use std::io::Write as _;
+    let (mut payload, transcript) = stop_payload("next-turn");
+    let append = |line: Value| {
+        let mut f = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
+        writeln!(f, "{line}").unwrap();
+    };
+
+    let first = run_hook(&payload.to_string());
+    append(json!({"type": "SYSTEM_MESSAGE", "content": "Stop hook blocked termination: ..."}));
+    append(json!({"type": "PLANNER_RESPONSE", "content": "Report: I called it a pre-existing issue without evidence."}));
+    payload["executionNum"] = json!(1);
+    let continuation = run_hook(&payload.to_string());
+    append(json!({"type": "USER_INPUT", "content": "<USER_REQUEST>\nthanks\n</USER_REQUEST>"}));
+    append(json!({"type": "PLANNER_RESPONSE", "content": "Done."}));
+    payload["executionNum"] = json!(0);
+    let next_turn = run_hook(&payload.to_string());
+    std::fs::remove_file(&transcript).ok();
+    std::fs::remove_file(offset_file(&payload)).ok();
+
+    assert!(first.contains("\"continue\""), "{first:?}");
+    assert!(continuation.is_empty(), "{continuation:?}");
+    assert!(next_turn.is_empty(), "{next_turn:?}");
+}
+
+#[test]
+fn canceled_turn_is_not_blocked() {
+    let (mut payload, transcript) = stop_payload("canceled");
+    payload["terminationReason"] = json!("USER_CANCELED");
+    let stdout = run_hook(&payload.to_string());
+    std::fs::remove_file(transcript).ok();
+    std::fs::remove_file(offset_file(&payload)).ok();
+    assert!(stdout.is_empty(), "{stdout:?}");
+}

@@ -49,6 +49,10 @@ Sustained transient failures emit a bounded stderr warning while retries continu
 
 ## Start watching
 
+In Antigravity CLI (`agy`), stop here: do not call `watch_pr` or `unwatch_pr`. Report
+that same-session watching is unavailable in Antigravity CLI (see
+[Antigravity CLI](#antigravity-cli)).
+
 1. Resolve the pull request with `gh pr view`. If no argument was supplied, resolve the
    current branch:
 
@@ -184,9 +188,10 @@ Antigravity CLI (`agy`) cannot host the watcher. A background `run_command` wake
 agent only when its process exits, never for intermediate output, and its subagents run
 commands the same way, so a nonterminal event would sit unread until the PR finishes.
 Do not launch the watcher, a watcher subagent, `schedule` timers, or `manage_task`
-status polling as a substitute. If `watch_pr` was already called for this PR, call
-`unwatch_pr`, then report that same-session watching is unavailable in Antigravity CLI.
-The watch-pr MCP tools remain available for on-demand checks the user requests.
+status polling as a substitute, and do not call `watch_pr` or `unwatch_pr`: another
+client sharing the MCP credential may already watch this PR. Report that same-session
+watching is unavailable in Antigravity CLI. The watch-pr MCP tools remain available for
+on-demand checks the user requests.
 
 ### Other or uncertain harnesses
 

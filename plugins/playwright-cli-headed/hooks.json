@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"./hooks/bin/playwright-cli-headed\"",
+            "command": "\"./hooks/run\"",
             "timeout": 60
           }
         ]

@@ -44,7 +44,7 @@ Invoke the bundled **download-solidworks-docs** skill, passing the absolute path
 
 - **Antigravity CLI (`agy`)** — there is no `Skill` tool either. Open the sibling `skills/download-solidworks-docs/SKILL.md` and run the script it documents with `run_command`, passing **this** skill directory as `-TargetDir`.
 
-Pass the path explicitly because `CLAUDE_PLUGIN_ROOT` / `PLUGIN_ROOT` is **not** exported into tool-spawned shells — the download script cannot discover its own location on its own. If you omit it, the script falls back to searching the plugins install tree (`~/.claude/plugins`, `~/.codex/plugins`, and `~/.gemini/config/plugins`), which is slower and may pick the wrong copy if multiple are installed.
+Pass the path explicitly because `CLAUDE_PLUGIN_ROOT` / `PLUGIN_ROOT` is **not** exported into tool-spawned shells — the download script cannot discover its own location on its own. If you omit it, the download skill falls back to searching the plugins install tree (`~/.claude/plugins`, `~/.codex/plugins`, and `~/.gemini/config/plugins`) for the target directory, which is slower and may pick the wrong copy if multiple are installed.
 
 The corresponding slash command `/download-solidworks-docs` is for *humans* to run manually when working without an agent — pass the skill path as an argument there too, or let the fallback search find it.
 
