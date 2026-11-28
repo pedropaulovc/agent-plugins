@@ -76,7 +76,6 @@ fn stop_hook_continuation_is_silent() {
 /// stop nor the next clean turn may flag it.
 #[test]
 fn continuation_report_is_not_flagged_in_the_next_turn() {
-    use std::io::Write as _;
     let (mut payload, transcript) = stop_payload("next-turn");
     let append = |line: Value| {
         let mut f = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();

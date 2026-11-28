@@ -368,8 +368,6 @@ fn main() {
         _ => process::exit(0),
     };
 
-    let last_offset = read_offset(session_id);
-
     // Read only new transcript content since last check.
     let mut file = match fs::File::open(transcript_path) {
         Ok(f) => f,
@@ -389,6 +387,8 @@ fn main() {
         save_offset(session_id, current_size);
         process::exit(0);
     }
+
+    let last_offset = read_offset(session_id);
 
     if current_size <= last_offset {
         process::exit(0);
