@@ -204,7 +204,9 @@ root session supplied an acknowledged resume ID). Loop until a terminal event, c
 stream end, or error:
 
 1. Run `watch-pr-monitor.mjs --once` with `run_command` (`WaitMsBeforeAsync: 500`,
-   `IsDaemon: false`, and omit `NotificationTimeoutSeconds`):
+   `IsDaemon: false`, omit `NotificationTimeoutSeconds`, and if `run_command` exposes
+   `BypassSandbox` under `agy --sandbox`, set `BypassSandbox: true` so the monitor can
+   reach the hosted HTTPS endpoint and read the installed plugin script):
    - When `lastEventId` is empty:
      `node "<absolute skill directory>/watch-pr-monitor.mjs" --once "<monitorUrl>"`
    - When `lastEventId` is non-empty (shell-escape the JSON-unescaped ID):
@@ -235,10 +237,10 @@ stream end, or error:
         final top-level `watch-pr monitor: last event id "..."` line to set
         `lastEventId`.
      c. Immediately start the next `run_command` in step 1 with `--last-event-id`.
-   - Exit code 0 with a top-level `watch-pr monitor: feed ended (HTTP 204)` line (or no
-     actionable event and no top-level `watch-pr monitor: last event id "..."` line, for
-     example if truncation dropped the cursor line): send the output (or note that the
-     monitor feed ended / output lacked a resume cursor) to your parent via
+   - Exit code 0 with a top-level `watch-pr monitor: feed ended (HTTP 204)` line, or any
+     other exit code 0 without a top-level `watch-pr monitor: last event id "..."` line
+     (for example if truncation dropped the cursor line): send any captured event output
+     plus a note that the monitor feed ended or lacked a resume cursor to your parent via
      `send_message`, then stop without re-launching.
 ```
 
@@ -320,9 +322,12 @@ to rearm. Diagnose the concrete failure instead of retrying blindly:
 - For a local launch error, fix the cause and reuse the monitor URL if it remains valid.
 - For HTTP 401, 403, or 404, call `watch_pr` again, replace the returned
   `monitor.monitorUrl`'s `cursor` query parameter with the reported last event ID
-  (remove `cursor` when that ID is empty; in Antigravity CLI, pass a non-empty
-  acknowledged ID as `--last-event-id` instead of rewriting `?cursor=`), then start one
-  replacement watcher using the harness-native flow above.
+  (remove `cursor` when that ID is empty). In Antigravity CLI, pass that ID via
+  `--last-event-id` (leaving the renewed URL untouched) only when the failed watcher had
+  already delivered or resumed from an acknowledged event; if it failed on its first run
+  before acknowledging any event, keep the reported ID in `?cursor=` (or remove `cursor`
+  if empty) instead of passing `--last-event-id`. Then start one replacement watcher
+  using the harness-native flow above.
 - If that replacement fails the same way, call `watch_pr` once more and start one more
   replacement rebuilt the same way; if it fails again, stop watching and report instead
   of retrying.

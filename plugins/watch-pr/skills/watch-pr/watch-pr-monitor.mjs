@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
 
 const INITIAL_RECONNECT_DELAY_MS = 250;
@@ -1321,24 +1322,114 @@ function reportReconnectWarning(reason, cursor) {
 }
 
 function validateEventId(value, label) {
-  if (typeof value !== "string" || value.length === 0) {
+  if (typeof value !== "string" || value.trim().length === 0) {
     throw permanent(`${label} must not be empty`);
   }
   if (value.length > 256) throw permanent(`${label} exceeds 256 characters`);
+  let normalized;
   try {
-    new Headers({ "Last-Event-ID": value });
+    normalized = new Headers({ "Last-Event-ID": value }).get("Last-Event-ID");
   } catch {
+    throw permanent(`${label} is not a valid Last-Event-ID`);
+  }
+  if (normalized !== value) {
     throw permanent(`${label} is not a valid Last-Event-ID`);
   }
 }
 
+function localPermissionErrorCode(error) {
+  const queue = [error];
+  const seen = new Set();
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+    if (current.code === "EACCES" || current.code === "EPERM") return current.code;
+    if (current.cause) queue.push(current.cause);
+    if (Array.isArray(current.errors)) queue.push(...current.errors);
+  }
+  return undefined;
+}
+
 async function writeChunk(stream, chunk, signal) {
   if (signal?.aborted) return;
+  const canListen = typeof stream.once === "function" && typeof stream.off === "function";
+  const usesWriteCallback = canListen && stream.write === Writable.prototype.write;
+  if (usesWriteCallback) {
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      let writeDone = false;
+      let needsDrain = false;
+      let drained = false;
+      const cleanupBase = () => {
+        stream.off("drain", onDrain);
+        stream.off("close", onClose);
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const finishResolve = () => {
+        if (settled) return;
+        settled = true;
+        cleanupBase();
+        stream.off("error", onError);
+        resolve();
+      };
+      const finishReject = (error, fromErrorEvent) => {
+        if (settled) return;
+        settled = true;
+        cleanupBase();
+        if (fromErrorEvent) {
+          stream.off("error", onError);
+        } else {
+          // Node emits 'error' on nextTick after the write callback; keep the one-shot
+          // handler attached past nextTick so it does not turn into an uncaught error.
+          setImmediate(() => stream.off("error", onError));
+        }
+        reject(permanent(error instanceof Error ? error.message : String(error)));
+      };
+      const maybeResolve = () => {
+        if (writeDone && (!needsDrain || drained)) finishResolve();
+      };
+      const onDrain = () => {
+        drained = true;
+        maybeResolve();
+      };
+      const onAbort = () => {
+        finishResolve();
+      };
+      const onClose = () => {
+        if (!writeDone || (needsDrain && !drained)) {
+          finishReject(new Error("monitor output stream closed before write completed"), false);
+        }
+      };
+      const onError = (error) => {
+        finishReject(error, true);
+      };
+      stream.once("drain", onDrain);
+      stream.once("close", onClose);
+      stream.once("error", onError);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      try {
+        const ok = stream.write(chunk, (error) => {
+          if (error) {
+            finishReject(error, false);
+            return;
+          }
+          writeDone = true;
+          maybeResolve();
+        });
+        if (ok === false) needsDrain = true;
+        maybeResolve();
+      } catch (error) {
+        finishReject(error, false);
+      }
+    });
+    return;
+  }
+
   let immediateError;
   const onImmediateError = (error) => {
     immediateError = error;
   };
-  const canListen = typeof stream.once === "function" && typeof stream.off === "function";
   if (canListen) stream.once("error", onImmediateError);
   let ok;
   try {
@@ -1461,6 +1552,8 @@ export async function watchPrMonitor(monitorUrl, {
   fetchImpl = fetch,
   nowImpl = monotonicNow,
   delayImpl = abortableDelay,
+  stdout = process.stdout,
+  stderr = process.stderr,
 } = {}) {
   let parsedUrl;
   try {
@@ -1522,6 +1615,12 @@ export async function watchPrMonitor(monitorUrl, {
       } catch (error) {
         if (effectiveSignal.aborted) return;
         if (error instanceof PermanentMonitorError) throw error;
+        const permissionCode = localPermissionErrorCode(error);
+        if (permissionCode) {
+          throw permanent(
+            `monitor request was blocked locally (${permissionCode}); last event id ${JSON.stringify(cursor ?? "")}; check sandbox or network permissions before retrying`,
+          );
+        }
         if (reconnectDelay === MAX_RECONNECT_DELAY_MS && !reconnectWarningEmitted) {
           reportReconnectWarning("a network failure", cursor);
           reconnectWarningEmitted = true;
@@ -1536,7 +1635,7 @@ export async function watchPrMonitor(monitorUrl, {
         }
         if (once) {
           await writeChunk(
-            process.stderr,
+            stderr,
             `watch-pr monitor: feed ended (HTTP 204); last event id ${JSON.stringify(cursor ?? "")}; return to the root session to reconcile with get_pr\n`,
             effectiveSignal,
           );
@@ -1580,7 +1679,7 @@ export async function watchPrMonitor(monitorUrl, {
               const isTerminal = parsed.event.terminalState === "merged" ||
                 parsed.event.terminalState === "closed";
               if (line) {
-                await writeChunk(process.stdout, `${line}\n`, effectiveSignal);
+                await writeChunk(stdout, `${line}\n`, effectiveSignal);
                 if (effectiveSignal.aborted) return;
               }
               if (isTerminal) return;
@@ -1606,7 +1705,7 @@ export async function watchPrMonitor(monitorUrl, {
     if (effectiveSignal.aborted) return;
     if (once && emittedActionable) {
       await writeChunk(
-        process.stderr,
+        stderr,
         `watch-pr monitor: last event id ${JSON.stringify(cursor)}\n`,
         effectiveSignal,
       );

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { formatMonitorEvent, watchPrMonitor } from "../plugins/watch-pr/skills/watch-pr/watch-pr-monitor.mjs";
@@ -1419,14 +1420,15 @@ test("--once supports multi-step --last-event-id resume and deduplicates replays
     const parsed = new URL(request.url, "http://127.0.0.1");
     const lastEventId = request.headers["last-event-id"];
     requests.push({ url: request.url, lastEventId });
-    response.writeHead(200, { "Content-Type": "text/event-stream" });
     if (lastEventId === undefined && parsed.searchParams.get("cursor") === "evt-0") {
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
       sendEvent(response, monitorEvent("evt-1", "watching", {
         details: ["checks: CI -> pending"],
       }));
       return;
     }
     if (lastEventId === "evt-1") {
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
       // Simulate a server that replays the acknowledged event before sending the next one.
       sendEvent(response, monitorEvent("evt-1", "watching", {
         details: ["checks: CI -> pending"],
@@ -1437,6 +1439,7 @@ test("--once supports multi-step --last-event-id resume and deduplicates replays
       return;
     }
     if (lastEventId === "evt-2") {
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
       sendEvent(response, monitorEvent("evt-2", "watching", {
         details: ["checks: CI -> pass"],
       }));
@@ -1692,13 +1695,66 @@ test("rejects invalid CLI flags, argument counts, and --last-event-id values", a
   const invalidIdCases = [
     [["--last-event-id=", "https://watch-pr.test/monitor/cap"], /must not be empty/],
     [["--last-event-id", "", "https://watch-pr.test/monitor/cap"], /must not be empty/],
+    [["--last-event-id", "   ", "https://watch-pr.test/monitor/cap"], /must not be empty/],
+    [["--last-event-id", " evt-1 ", "https://watch-pr.test/monitor/cap"], /not a valid Last-Event-ID/],
+    [["--last-event-id", "\tevt-1", "https://watch-pr.test/monitor/cap"], /not a valid Last-Event-ID/],
     [["--last-event-id", "x".repeat(257), "https://watch-pr.test/monitor/cap"], /exceeds 256 characters/],
     [["--last-event-id", "bad\nid", "https://watch-pr.test/monitor/cap"], /not a valid Last-Event-ID/],
+    [["https://watch-pr.test/monitor/cap?cursor=%20%20"], /must not be empty/],
+    [["https://watch-pr.test/monitor/cap?cursor=%20evt-1"], /not a valid Last-Event-ID/],
   ];
   for (const [args, pattern] of invalidIdCases) {
     const watcher = startWatcher(...args);
     assert.deepEqual(await watcher.exited, { code: 1, signal: null });
     assert.equal(watcher.stdout(), "");
     assert.match(watcher.stderr(), pattern);
+  }
+});
+
+test("writeChunk catches async EPIPE on small Writable writes without uncaught stream errors", async () => {
+  const sseChunk = `id: event-epipe\nevent: pr\ndata: ${JSON.stringify(monitorEvent("event-epipe", "watching", {
+    details: ["checks: CI -> pass"],
+  }))}\n\n`;
+  const fetchImpl = async () => new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(sseChunk));
+      },
+    }),
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
+  const brokenStdout = new Writable({
+    write(_chunk, _encoding, callback) {
+      queueMicrotask(() => callback(Object.assign(new Error("write EPIPE"), { code: "EPIPE" })));
+    },
+  });
+  await assert.rejects(
+    () => watchPrMonitor("http://127.0.0.1/monitor/cap", {
+      once: true,
+      fetchImpl,
+      stdout: brokenStdout,
+    }),
+    /write EPIPE/,
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(brokenStdout.listenerCount("error"), 0);
+});
+
+test("fails permanently when fetch is blocked locally with EACCES or EPERM", async () => {
+  for (const code of ["EACCES", "EPERM"]) {
+    let attempts = 0;
+    const fetchImpl = async () => {
+      attempts += 1;
+      const cause = Object.assign(new Error(`connect ${code}`), { code });
+      throw new TypeError("fetch failed", { cause });
+    };
+    await assert.rejects(
+      () => watchPrMonitor("http://127.0.0.1/monitor/cap?cursor=evt-0", {
+        once: true,
+        fetchImpl,
+      }),
+      new RegExp(`blocked locally \\(${code}\\).*last event id "evt-0"`),
+    );
+    assert.equal(attempts, 1);
   }
 });
