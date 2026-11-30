@@ -205,8 +205,8 @@ stream end, or error:
 
 1. Run `watch-pr-monitor.mjs --once` with `run_command` (`WaitMsBeforeAsync: 500`,
    `IsDaemon: false`, omit `NotificationTimeoutSeconds`, and if `run_command` exposes
-   `BypassSandbox` under `agy --sandbox`, set `BypassSandbox: true` so the monitor can
-   reach the hosted HTTPS endpoint and read the installed plugin script):
+   `BypassSandbox`, set `BypassSandbox: true` so the monitor can reach the hosted HTTPS
+   endpoint and read the installed plugin script):
    - When `lastEventId` is empty:
      `node "<absolute skill directory>/watch-pr-monitor.mjs" --once "<monitorUrl>"`
    - When `lastEventId` is non-empty (shell-escape the JSON-unescaped ID):
@@ -240,8 +240,9 @@ stream end, or error:
    - Exit code 0 with a top-level `watch-pr monitor: feed ended (HTTP 204)` line, or any
      other exit code 0 without a top-level `watch-pr monitor: last event id "..."` line
      (for example if truncation dropped the cursor line): send any captured event output
-     plus a note that the monitor feed ended or lacked a resume cursor to your parent via
-     `send_message`, then stop without re-launching.
+     (preserving any `last event id "..."` text on HTTP 204) plus a note that the monitor
+     feed ended or lacked a resume cursor to your parent via `send_message`, then stop
+     without re-launching.
 ```
 
 Retain the watcher subagent's `conversationId`. Do not kill it after an intermediate
@@ -252,8 +253,10 @@ full body. If the subagent reports `feed ended (HTTP 204)` or a missing resume c
 confirm the watcher ended, call `get_pr` once to reconcile state, and if the PR is
 terminal perform the terminal action and call `unwatch_pr`; if the PR is still open,
 follow the bounded renewal flow below (`watch_pr` plus one replacement watcher subagent,
-up to two renewals). Before invoking a replacement watcher subagent, confirm the recorded
-watcher has ended via `manage_subagents`.
+up to two renewals; when no cursor was reported because truncation dropped it, keep the
+fresh `monitor.monitorUrl` returned by `watch_pr` instead of stripping its `cursor`
+parameter). Before invoking a replacement watcher subagent, confirm the recorded watcher
+has ended via `manage_subagents`.
 
 ### Other or uncertain harnesses
 

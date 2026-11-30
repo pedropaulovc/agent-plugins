@@ -1591,86 +1591,74 @@ test("--once retries transient HTTP 503 and reports last event id on HTTP 404", 
   }
 });
 
-test("writeChunk handles backpressured stream close and abort without hanging", async () => {
+test("writeChunk handles backpressured Writable close, abort, and delayed EPIPE without hanging", async () => {
   const sseChunk = `id: event-bp\nevent: pr\ndata: ${JSON.stringify(monitorEvent("event-bp", "watching", {
     details: ["checks: CI -> pass"],
   }))}\n\n`;
-  const makeFetch = () => async () => {
-    const body = new ReadableStream({
+  const makeFetch = () => async () => new Response(
+    new ReadableStream({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(sseChunk));
       },
-    });
-    return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
-  };
+    }),
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
 
-  // Case 1: backpressured stdout closes before drain -> rejects permanently.
+  // Case 1: backpressured Writable closes before drain -> rejects permanently.
   {
-    const originalWrite = process.stdout.write;
-    const originalOnce = process.stdout.once;
-    const originalOff = process.stdout.off;
-    const listeners = new Map();
-    process.stdout.once = (event, fn) => {
-      if (!listeners.has(event)) listeners.set(event, new Set());
-      listeners.get(event).add(fn);
-      return process.stdout;
-    };
-    process.stdout.off = (event, fn) => {
-      listeners.get(event)?.delete(fn);
-      return process.stdout;
-    };
-    process.stdout.write = () => {
-      queueMicrotask(() => {
-        for (const fn of [...(listeners.get("close") ?? [])]) fn();
-      });
-      return false;
-    };
-    try {
-      await assert.rejects(
-        () => watchPrMonitor("http://127.0.0.1/monitor/cap", {
-          once: true,
-          fetchImpl: makeFetch(),
-        }),
-        /monitor output stream closed before write completed/,
-      );
-    } finally {
-      process.stdout.write = originalWrite;
-      process.stdout.once = originalOnce;
-      process.stdout.off = originalOff;
-    }
+    const closingStdout = new Writable({
+      highWaterMark: 1,
+      write(_chunk, _encoding, _callback) {
+        queueMicrotask(() => closingStdout.destroy());
+      },
+    });
+    await assert.rejects(
+      () => watchPrMonitor("http://127.0.0.1/monitor/cap", {
+        once: true,
+        fetchImpl: makeFetch(),
+        stdout: closingStdout,
+      }),
+      /monitor output stream closed before write completed/,
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(closingStdout.listenerCount("drain"), 0);
+    assert.equal(closingStdout.listenerCount("close"), 0);
+    assert.equal(closingStdout.listenerCount("error"), 0);
   }
 
-  // Case 2: backpressured stdout is aborted by signal -> resolves cleanly without stderr cursor.
+  // Case 2: backpressured Writable is aborted by signal, then in-flight write fails with
+  // EPIPE on a later tick -> resolves cleanly without uncaught stream error or stderr cursor.
   {
     const controller = new AbortController();
     let stderr = "";
-    const originalStdoutWrite = process.stdout.write;
-    const originalStderrWrite = process.stderr.write;
-    const originalOnce = process.stdout.once;
-    const originalOff = process.stdout.off;
-    process.stdout.once = () => process.stdout;
-    process.stdout.off = () => process.stdout;
-    process.stdout.write = () => {
-      queueMicrotask(() => controller.abort());
-      return false;
-    };
-    process.stderr.write = (chunk) => {
-      stderr += String(chunk);
-      return true;
-    };
-    try {
-      await watchPrMonitor("http://127.0.0.1/monitor/cap", {
-        once: true,
-        signal: controller.signal,
-        fetchImpl: makeFetch(),
-      });
-      assert.equal(stderr, "");
-    } finally {
-      process.stdout.write = originalStdoutWrite;
-      process.stderr.write = originalStderrWrite;
-      process.stdout.once = originalOnce;
-      process.stdout.off = originalOff;
-    }
+    let pendingCallback;
+    const abortingStdout = new Writable({
+      highWaterMark: 1,
+      write(_chunk, _encoding, callback) {
+        pendingCallback = callback;
+        queueMicrotask(() => controller.abort());
+      },
+    });
+    const capturingStderr = new Writable({
+      write(chunk, _encoding, callback) {
+        stderr += String(chunk);
+        callback();
+      },
+    });
+    await watchPrMonitor("http://127.0.0.1/monitor/cap", {
+      once: true,
+      signal: controller.signal,
+      fetchImpl: makeFetch(),
+      stdout: abortingStdout,
+      stderr: capturingStderr,
+    });
+    assert.equal(stderr, "");
+    assert.equal(typeof pendingCallback, "function");
+    pendingCallback(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(abortingStdout.listenerCount("drain"), 0);
+    assert.equal(abortingStdout.listenerCount("close"), 0);
+    assert.equal(abortingStdout.listenerCount("error"), 0);
   }
 });
 

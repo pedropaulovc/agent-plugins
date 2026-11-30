@@ -1315,9 +1315,11 @@ function validateResponse(response, cursor) {
   return true;
 }
 
-function reportReconnectWarning(reason, cursor) {
-  process.stderr.write(
+async function reportReconnectWarning(reason, cursor, stderr, signal) {
+  await writeChunk(
+    stderr,
     `watch-pr monitor: still reconnecting after ${reason}; last event id ${JSON.stringify(cursor ?? "")}\n`,
+    signal,
   );
 }
 
@@ -1366,11 +1368,18 @@ async function writeChunk(stream, chunk, signal) {
         stream.off("close", onClose);
         signal?.removeEventListener("abort", onAbort);
       };
-      const finishResolve = () => {
+      const releaseErrorAfterTick = () => {
+        // Node emits 'error' on nextTick after the write callback; keep the one-shot
+        // handler attached past nextTick so it does not turn into an uncaught error.
+        setImmediate(() => stream.off("error", onError));
+      };
+      const finishResolve = (keepErrorUntilWriteDone = false) => {
         if (settled) return;
         settled = true;
         cleanupBase();
-        stream.off("error", onError);
+        if (!keepErrorUntilWriteDone || writeDone) {
+          stream.off("error", onError);
+        }
         resolve();
       };
       const finishReject = (error, fromErrorEvent) => {
@@ -1380,9 +1389,7 @@ async function writeChunk(stream, chunk, signal) {
         if (fromErrorEvent) {
           stream.off("error", onError);
         } else {
-          // Node emits 'error' on nextTick after the write callback; keep the one-shot
-          // handler attached past nextTick so it does not turn into an uncaught error.
-          setImmediate(() => stream.off("error", onError));
+          releaseErrorAfterTick();
         }
         reject(permanent(error instanceof Error ? error.message : String(error)));
       };
@@ -1394,7 +1401,7 @@ async function writeChunk(stream, chunk, signal) {
         maybeResolve();
       };
       const onAbort = () => {
-        finishResolve();
+        finishResolve(true);
       };
       const onClose = () => {
         if (!writeDone || (needsDrain && !drained)) {
@@ -1410,16 +1417,24 @@ async function writeChunk(stream, chunk, signal) {
       signal?.addEventListener("abort", onAbort, { once: true });
       try {
         const ok = stream.write(chunk, (error) => {
+          writeDone = true;
           if (error) {
+            if (settled) {
+              releaseErrorAfterTick();
+              return;
+            }
             finishReject(error, false);
             return;
           }
-          writeDone = true;
+          if (settled) {
+            stream.off("error", onError);
+            return;
+          }
           maybeResolve();
         });
-        if (ok === false) needsDrain = true;
-        maybeResolve();
+        if (!writeDone && ok === false) needsDrain = true;
       } catch (error) {
+        writeDone = true;
         finishReject(error, false);
       }
     });
@@ -1443,6 +1458,9 @@ async function writeChunk(stream, chunk, signal) {
     throw permanent(immediateError instanceof Error ? immediateError.message : String(immediateError));
   }
   if (ok !== false || !canListen) return;
+  if (stream.destroyed || stream.writableEnded) {
+    throw permanent("monitor output stream closed before write completed");
+  }
 
   await new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -1543,6 +1561,62 @@ async function nextStreamFrame(iterator, waitMs, signal, delayImpl) {
   }
 }
 
+async function consumeEventStream(response, requestController, state, options) {
+  const {
+    once,
+    coalesceMs,
+    maxCoalesceMs,
+    effectiveSignal,
+    nowImpl,
+    delayImpl,
+    stdout,
+    parsedUrl,
+  } = options;
+  const iterator = parseEventStream(response.body, requestController.signal)[Symbol.asyncIterator]();
+  let batchStartedAt;
+  try {
+    while (true) {
+      let waitMs;
+      if (once && state.emittedActionable) {
+        const remainingMax = maxCoalesceMs - (nowImpl() - batchStartedAt);
+        waitMs = Math.min(coalesceMs, Math.max(0, remainingMax));
+      }
+      const step = await nextStreamFrame(iterator, waitMs, effectiveSignal, delayImpl);
+      if (step === SETTLED) {
+        requestController.abort();
+        return "settled";
+      }
+      if (step.done) return "ended";
+
+      const parsed = parseMonitorEvent(step.value);
+      state.cursor = parsed.id;
+      state.hasParsedEvent = true;
+      parsedUrl.searchParams.delete("cursor");
+      state.receivedEvent = true;
+      state.reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
+      state.reconnectWarningEmitted = false;
+      if (parsed.id === state.lastPrintedId) continue;
+
+      const line = formatMonitorEvent(parsed.event);
+      state.lastPrintedId = parsed.id;
+      const isTerminal = parsed.event.terminalState === "merged" ||
+        parsed.event.terminalState === "closed";
+      if (line) {
+        await writeChunk(stdout, `${line}\n`, effectiveSignal);
+        if (effectiveSignal.aborted) return "aborted";
+      }
+      if (isTerminal) return "terminal";
+      if (once && line && !state.emittedActionable) {
+        state.emittedActionable = true;
+        batchStartedAt = nowImpl();
+      }
+    }
+  } finally {
+    requestController.abort();
+    await iterator.return().catch(() => {});
+  }
+}
+
 export async function watchPrMonitor(monitorUrl, {
   once = false,
   lastEventId,
@@ -1579,12 +1653,16 @@ export async function watchPrMonitor(monitorUrl, {
   if (lastEventId !== undefined) {
     validateEventId(lastEventId, "monitor last-event-id");
   }
-  let cursor = lastEventId ?? queryCursor;
-  let hasParsedEvent = lastEventId !== undefined;
-  let lastPrintedId = lastEventId;
-  if (cursor === undefined || hasParsedEvent) parsedUrl.searchParams.delete("cursor");
-  let reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
-  let reconnectWarningEmitted = false;
+  const state = {
+    cursor: lastEventId ?? queryCursor,
+    hasParsedEvent: lastEventId !== undefined,
+    lastPrintedId: lastEventId,
+    reconnectDelay: INITIAL_RECONNECT_DELAY_MS,
+    reconnectWarningEmitted: false,
+    receivedEvent: false,
+    emittedActionable: false,
+  };
+  if (state.cursor === undefined || state.hasParsedEvent) parsedUrl.searchParams.delete("cursor");
 
   while (!effectiveSignal.aborted) {
     const requestController = new AbortController();
@@ -1597,17 +1675,16 @@ export async function watchPrMonitor(monitorUrl, {
 
     let response;
     let connectedAt;
-    let receivedEvent = false;
-    let emittedActionable = false;
-    let batchStartedAt;
     let reconnectReason = "a network failure";
+    state.receivedEvent = false;
+    state.emittedActionable = false;
     try {
       try {
         response = await fetchImpl(parsedUrl, {
           headers: {
             Accept: "text/event-stream",
             "Cache-Control": "no-cache",
-            ...(hasParsedEvent ? { "Last-Event-ID": cursor } : {}),
+            ...(state.hasParsedEvent ? { "Last-Event-ID": state.cursor } : {}),
           },
           redirect: "manual",
           signal: requestController.signal,
@@ -1618,25 +1695,25 @@ export async function watchPrMonitor(monitorUrl, {
         const permissionCode = localPermissionErrorCode(error);
         if (permissionCode) {
           throw permanent(
-            `monitor request was blocked locally (${permissionCode}); last event id ${JSON.stringify(cursor ?? "")}; check sandbox or network permissions before retrying`,
+            `monitor request was blocked locally (${permissionCode}); last event id ${JSON.stringify(state.cursor ?? "")}; check sandbox or network permissions before retrying`,
           );
         }
-        if (reconnectDelay === MAX_RECONNECT_DELAY_MS && !reconnectWarningEmitted) {
-          reportReconnectWarning("a network failure", cursor);
-          reconnectWarningEmitted = true;
+        if (state.reconnectDelay === MAX_RECONNECT_DELAY_MS && !state.reconnectWarningEmitted) {
+          await reportReconnectWarning("a network failure", state.cursor, stderr, effectiveSignal);
+          state.reconnectWarningEmitted = true;
         }
-        await delayImpl(reconnectDelay, effectiveSignal);
-        reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
+        await delayImpl(state.reconnectDelay, effectiveSignal);
+        state.reconnectDelay = Math.min(state.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
         continue;
       }
       if (response.status === 204) {
-        if (lastPrintedId === undefined) {
+        if (state.lastPrintedId === undefined) {
           throw permanent("monitor endpoint returned HTTP 204 before any event was received");
         }
         if (once) {
           await writeChunk(
             stderr,
-            `watch-pr monitor: feed ended (HTTP 204); last event id ${JSON.stringify(cursor ?? "")}; return to the root session to reconcile with get_pr\n`,
+            `watch-pr monitor: feed ended (HTTP 204); last event id ${JSON.stringify(state.cursor ?? "")}; return to the root session to reconcile with get_pr\n`,
             effectiveSignal,
           );
         }
@@ -1645,53 +1722,22 @@ export async function watchPrMonitor(monitorUrl, {
 
       reconnectReason = `HTTP ${response.status}`;
       try {
-        if (!validateResponse(response, cursor)) {
+        if (!validateResponse(response, state.cursor)) {
           await response.body?.cancel();
         } else {
           reconnectReason = "a dropped event stream";
           connectedAt = nowImpl();
-          const iterator = parseEventStream(response.body, requestController.signal)[Symbol.asyncIterator]();
-          try {
-            while (true) {
-              let waitMs;
-              if (once && emittedActionable) {
-                const remainingMax = maxCoalesceMs - (nowImpl() - batchStartedAt);
-                waitMs = Math.min(coalesceMs, Math.max(0, remainingMax));
-              }
-              const step = await nextStreamFrame(iterator, waitMs, effectiveSignal, delayImpl);
-              if (step === SETTLED) {
-                requestController.abort();
-                break;
-              }
-              if (step.done) break;
-
-              const parsed = parseMonitorEvent(step.value);
-              cursor = parsed.id;
-              hasParsedEvent = true;
-              parsedUrl.searchParams.delete("cursor");
-              receivedEvent = true;
-              reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
-              reconnectWarningEmitted = false;
-              if (parsed.id === lastPrintedId) continue;
-
-              const line = formatMonitorEvent(parsed.event);
-              lastPrintedId = parsed.id;
-              const isTerminal = parsed.event.terminalState === "merged" ||
-                parsed.event.terminalState === "closed";
-              if (line) {
-                await writeChunk(stdout, `${line}\n`, effectiveSignal);
-                if (effectiveSignal.aborted) return;
-              }
-              if (isTerminal) return;
-              if (once && line && !emittedActionable) {
-                emittedActionable = true;
-                batchStartedAt = nowImpl();
-              }
-            }
-          } finally {
-            requestController.abort();
-            await iterator.return().catch(() => {});
-          }
+          const outcome = await consumeEventStream(response, requestController, state, {
+            once,
+            coalesceMs,
+            maxCoalesceMs,
+            effectiveSignal,
+            nowImpl,
+            delayImpl,
+            stdout,
+            parsedUrl,
+          });
+          if (outcome === "terminal" || outcome === "aborted") return;
         }
       } catch (error) {
         if (effectiveSignal.aborted) return;
@@ -1703,30 +1749,30 @@ export async function watchPrMonitor(monitorUrl, {
     }
 
     if (effectiveSignal.aborted) return;
-    if (once && emittedActionable) {
+    if (once && state.emittedActionable) {
       await writeChunk(
         stderr,
-        `watch-pr monitor: last event id ${JSON.stringify(cursor)}\n`,
+        `watch-pr monitor: last event id ${JSON.stringify(state.cursor)}\n`,
         effectiveSignal,
       );
       return;
     }
     if (
-      !receivedEvent &&
+      !state.receivedEvent &&
       connectedAt !== undefined &&
       nowImpl() - connectedAt >= STABLE_CONNECTION_MS
     ) {
-      reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
-      reconnectWarningEmitted = false;
+      state.reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
+      state.reconnectWarningEmitted = false;
     }
 
     if (effectiveSignal.aborted) return;
-    if (reconnectDelay === MAX_RECONNECT_DELAY_MS && !reconnectWarningEmitted) {
-      reportReconnectWarning(reconnectReason, cursor);
-      reconnectWarningEmitted = true;
+    if (state.reconnectDelay === MAX_RECONNECT_DELAY_MS && !state.reconnectWarningEmitted) {
+      await reportReconnectWarning(reconnectReason, state.cursor, stderr, effectiveSignal);
+      state.reconnectWarningEmitted = true;
     }
-    await delayImpl(reconnectDelay, effectiveSignal);
-    if (!receivedEvent) reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
+    await delayImpl(state.reconnectDelay, effectiveSignal);
+    if (!state.receivedEvent) state.reconnectDelay = Math.min(state.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
   }
 }
 
