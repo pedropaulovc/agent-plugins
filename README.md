@@ -46,7 +46,7 @@ Plugins with a `.antigravity-plugin/` manifest install natively from their GitHu
 agy plugin install https://github.com/pedropaulovc/agent-plugins/tree/main/plugins/<plugin-name>
 ```
 
-Supported: `mediocrity-detector`, `unrelated-issue-detector`, `playwright-cli-headed`, `watch-pr`, `worktree-reset`, `cloudflare-temp-accounts`, and `developing-solidworks`. `agy` resolves `<plugin>@<marketplace>` only against marketplaces its service publishes, and `agy plugin link` accepts only those, so this repository cannot be added as an `agy` marketplace. Sign in to the `watch-pr` MCP server from `/plugin`; `agy` cannot host its same-session watcher because a background command wakes the agent only when it exits.
+Supported: `mediocrity-detector`, `unrelated-issue-detector`, `playwright-cli-headed`, `watch-pr`, `worktree-reset`, `cloudflare-temp-accounts`, and `developing-solidworks`. `agy` resolves `<plugin>@<marketplace>` only against marketplaces its service publishes, and `agy plugin link` accepts only those, so this repository cannot be added as an `agy` marketplace. Sign in to the `watch-pr` MCP server from `/plugin`; in `agy`, `/watch-pr` runs one watcher subagent that invokes `watch-pr-monitor.mjs --once` per event and forwards updates to the root session with `send_message`.
 
 ### DeepSeek Harness
 

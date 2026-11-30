@@ -6,7 +6,7 @@ const INITIAL_RECONNECT_DELAY_MS = 250;
 const MAX_RECONNECT_DELAY_MS = 10_000;
 const STABLE_CONNECTION_MS = 60_000;
 const VALID_TERMINAL_STATES = new Set(["watching", "merged", "closed"]);
-const USAGE = "usage: node watch-pr-monitor.mjs <monitor-url>";
+const USAGE = "usage: node watch-pr-monitor.mjs [--once] <monitor-url>";
 
 class PermanentMonitorError extends Error { }
 const MAX_DETAIL_LENGTH = 1_000;
@@ -1306,7 +1306,51 @@ function reportReconnectWarning(reason, cursor) {
   );
 }
 
+async function writeChunk(stream, chunk) {
+  if (stream.write(chunk) !== false) return;
+  await new Promise((resolve, reject) => {
+    const cleanup = () => {
+      stream.off("drain", onDrain);
+      stream.off("error", onError);
+    };
+    const onDrain = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = (error) => {
+      cleanup();
+      reject(permanent(error instanceof Error ? error.message : String(error)));
+    };
+    stream.once("drain", onDrain);
+    stream.once("error", onError);
+  });
+}
+
+function parseCliArgs(args) {
+  let once = false;
+  let acceptFlags = true;
+  const positional = [];
+  for (const arg of args) {
+    if (acceptFlags && arg === "--") {
+      acceptFlags = false;
+      continue;
+    }
+    if (acceptFlags && arg === "--once") {
+      if (once) throw permanent(USAGE);
+      once = true;
+      continue;
+    }
+    if (acceptFlags && arg.startsWith("-")) {
+      throw permanent(USAGE);
+    }
+    positional.push(arg);
+  }
+  if (positional.length !== 1) throw permanent(USAGE);
+  return { monitorUrl: positional[0], once };
+}
+
 export async function watchPrMonitor(monitorUrl, {
+  once = false,
   signal,
   fetchImpl = fetch,
   nowImpl = monotonicNow,
@@ -1330,6 +1374,7 @@ export async function watchPrMonitor(monitorUrl, {
 
   const effectiveSignal = signal ?? new AbortController().signal;
   let cursor = parsedUrl.searchParams.get("cursor") || undefined;
+  const hasInitialCursor = cursor !== undefined;
   let hasParsedEvent = false;
   if (cursor !== undefined) {
     if (cursor.length > 256) throw permanent("monitor URL cursor exceeds 256 characters");
@@ -1368,7 +1413,15 @@ export async function watchPrMonitor(monitorUrl, {
       continue;
     }
     if (response.status === 204) {
-      if (lastPrintedId === undefined) throw permanent("monitor endpoint returned HTTP 204 before any event was received");
+      if (lastPrintedId === undefined && !(once && hasInitialCursor)) {
+        throw permanent("monitor endpoint returned HTTP 204 before any event was received");
+      }
+      if (once) {
+        await writeChunk(
+          process.stderr,
+          `watch-pr monitor: feed ended (HTTP 204); last event id ${JSON.stringify(cursor ?? "")}; return to the root session to reconcile with get_pr\n`,
+        );
+      }
       return;
     }
 
@@ -1393,8 +1446,17 @@ export async function watchPrMonitor(monitorUrl, {
 
           const line = formatMonitorEvent(parsed.event);
           lastPrintedId = parsed.id;
-          if (line) process.stdout.write(`${line}\n`);
-          if (parsed.event.terminalState === "merged" || parsed.event.terminalState === "closed") return;
+          const isTerminal = parsed.event.terminalState === "merged" ||
+            parsed.event.terminalState === "closed";
+          if (line) await writeChunk(process.stdout, `${line}\n`);
+          if (isTerminal) return;
+          if (once && line) {
+            await writeChunk(
+              process.stderr,
+              `watch-pr monitor: last event id ${JSON.stringify(parsed.id)}\n`,
+            );
+            return;
+          }
         }
       }
     } catch (error) {
@@ -1422,15 +1484,14 @@ export async function watchPrMonitor(monitorUrl, {
 }
 
 async function main() {
-  const args = process.argv.slice(2);
-  if (args.length !== 1) throw permanent(USAGE);
+  const { monitorUrl, once } = parseCliArgs(process.argv.slice(2));
 
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
-    await watchPrMonitor(args[0], { signal: controller.signal });
+    await watchPrMonitor(monitorUrl, { once, signal: controller.signal });
   } finally {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
