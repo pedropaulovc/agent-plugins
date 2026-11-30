@@ -1139,7 +1139,7 @@ test("rejects non-HTTP monitor URLs", async () => {
   assert.match(watcher.stderr(), /HTTPS or loopback HTTP/);
 });
 
-test("--once prints the first actionable event, emits its cursor on stderr, and exits without waiting for stream close", async () => {
+test("--once batches immediately backlogged events and exits without waiting for stream close", async () => {
   const { server, url } = await startServer((_request, response) => {
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     sendEvent(response, monitorEvent("event-first", "watching", {
@@ -1148,17 +1148,158 @@ test("--once prints the first actionable event, emits its cursor on stderr, and 
     sendEvent(response, monitorEvent("event-second", "watching", {
       details: ["checks: Lint -> fail https://checks.example/lint"],
     }));
+    // A trailing non-actionable event in the backlog advances the resume cursor without printing.
+    sendEvent(response, monitorEvent("event-third-noop", "watching", {
+      details: [],
+    }));
   });
   const watcher = startWatcher("--once", url);
 
   try {
     assert.deepEqual(await watcher.exited, { code: 0, signal: null });
-    assert.equal(watcher.stdout(), "checks: CI -> fail https://checks.example/fail\n");
-    assert.equal(watcher.stderr(), 'watch-pr monitor: last event id "event-first"\n');
+    assert.equal(
+      watcher.stdout(),
+      [
+        "checks: CI -> fail https://checks.example/fail",
+        "checks: Lint -> fail https://checks.example/lint",
+      ].join("\n") + "\n",
+    );
+    assert.equal(watcher.stderr(), 'watch-pr monitor: last event id "event-third-noop"\n');
   } finally {
     if (watcher.child.exitCode === null) watcher.child.kill("SIGKILL");
     await closeServer(server);
   }
+});
+
+test("--once exits after the coalesce window without waiting for later events", async () => {
+  let laterTimer;
+  const { server, url } = await startServer((_request, response) => {
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    sendEvent(response, monitorEvent("event-now", "watching", {
+      details: ["checks: CI -> pending"],
+    }));
+    laterTimer = setTimeout(() => {
+      if (!response.writableEnded) {
+        sendEvent(response, monitorEvent("event-later", "watching", {
+          details: ["checks: CI -> pass"],
+        }));
+      }
+    }, 600);
+  });
+  const watcher = startWatcher("--once", url);
+
+  try {
+    assert.deepEqual(await watcher.exited, { code: 0, signal: null });
+    assert.equal(watcher.stdout(), "checks: CI -> pending\n");
+    assert.equal(watcher.stderr(), 'watch-pr monitor: last event id "event-now"\n');
+  } finally {
+    clearTimeout(laterTimer);
+    if (watcher.child.exitCode === null) watcher.child.kill("SIGKILL");
+    await closeServer(server);
+  }
+});
+
+test("--once exits immediately on terminal event inside a backlog without a resume cursor", async () => {
+  const { server, url } = await startServer((_request, response) => {
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    sendEvent(response, monitorEvent("event-before-merge", "watching", {
+      details: ["checks: CI -> pass"],
+    }));
+    sendEvent(response, monitorEvent("event-merged", "merged", { details: [] }));
+  });
+  const watcher = startWatcher("--once", url);
+
+  try {
+    assert.deepEqual(await watcher.exited, { code: 0, signal: null });
+    assert.equal(
+      watcher.stdout(),
+      "checks: CI -> pass\nPR 42 finished: MERGED\n",
+    );
+    assert.equal(watcher.stderr(), "");
+  } finally {
+    if (watcher.child.exitCode === null) watcher.child.kill("SIGKILL");
+    await closeServer(server);
+  }
+});
+
+test("--once exits immediately with cursor when stream closes mid-batch and caps bursts at maxCoalesceMs", async () => {
+  // Case 1: stream closes right after emitting an actionable event -> no reconnect.
+  let requests = 0;
+  const { server, url } = await startServer((_request, response) => {
+    requests += 1;
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    sendEvent(response, monitorEvent("event-before-close", "watching", {
+      details: ["checks: CI -> pass"],
+    }));
+    response.end();
+  });
+  const watcher = startWatcher("--once", url);
+
+  try {
+    assert.deepEqual(await watcher.exited, { code: 0, signal: null });
+    assert.equal(requests, 1);
+    assert.equal(watcher.stdout(), "checks: CI -> pass\n");
+    assert.equal(watcher.stderr(), 'watch-pr monitor: last event id "event-before-close"\n');
+  } finally {
+    if (watcher.child.exitCode === null) watcher.child.kill("SIGKILL");
+    await closeServer(server);
+  }
+
+  // Case 2: continuous burst hits maxCoalesceMs cap and stops draining cleanly.
+  let nowMs = 0;
+  let sent = 0;
+  let stdout = "";
+  let stderr = "";
+  const originalStdoutWrite = process.stdout.write;
+  const originalStderrWrite = process.stderr.write;
+  process.stdout.write = (chunk) => {
+    stdout += String(chunk);
+    return true;
+  };
+  process.stderr.write = (chunk) => {
+    stderr += String(chunk);
+    return true;
+  };
+  const fetchImpl = async () => {
+    const body = new ReadableStream({
+      pull(controller) {
+        sent += 1;
+        nowMs += 150;
+        const payload = `id: burst-${sent}\nevent: pr\ndata: ${JSON.stringify(monitorEvent(`burst-${sent}`, "watching", {
+          details: [`checks: job-${sent} -> pass`],
+        }))}\n\n`;
+        controller.enqueue(new TextEncoder().encode(payload));
+      },
+    }, { highWaterMark: 0 });
+    return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+  };
+  try {
+    await watchPrMonitor("http://127.0.0.1/monitor/cap", {
+      once: true,
+      coalesceMs: 250,
+      maxCoalesceMs: 400,
+      fetchImpl,
+      nowImpl: () => nowMs,
+      delayImpl: async (_ms, signal) => {
+        await new Promise((resolve) => {
+          signal.addEventListener("abort", resolve, { once: true });
+        });
+      },
+    });
+  } finally {
+    process.stdout.write = originalStdoutWrite;
+    process.stderr.write = originalStderrWrite;
+  }
+  assert.equal(
+    stdout,
+    [
+      "checks: job-1 -> pass",
+      "checks: job-2 -> pass",
+      "checks: job-3 -> pass",
+      "checks: job-4 -> pass",
+    ].join("\n") + "\n",
+  );
+  assert.equal(stderr, 'watch-pr monitor: last event id "burst-4"\n');
 });
 
 test("--once accepts flag after URL and after -- separator", async () => {

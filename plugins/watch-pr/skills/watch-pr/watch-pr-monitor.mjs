@@ -5,6 +5,9 @@ import { pathToFileURL } from "node:url";
 const INITIAL_RECONNECT_DELAY_MS = 250;
 const MAX_RECONNECT_DELAY_MS = 10_000;
 const STABLE_CONNECTION_MS = 60_000;
+const ONCE_COALESCE_MS = 250;
+const MAX_ONCE_COALESCE_MS = 2_000;
+const SETTLED = Symbol("settled");
 const VALID_TERMINAL_STATES = new Set(["watching", "merged", "closed"]);
 const USAGE = "usage: node watch-pr-monitor.mjs [--once] [--last-event-id <id>] <monitor-url>";
 
@@ -53,9 +56,17 @@ function abortableDelay(milliseconds, signal) {
   });
 }
 
-async function* parseEventStream(body) {
+async function* parseEventStream(body, signal) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  const onAbort = () => {
+    reader.cancel().catch(() => {});
+  };
+  if (signal?.aborted) {
+    onAbort();
+  } else {
+    signal?.addEventListener("abort", onAbort, { once: true });
+  }
   let buffer = "";
   let dataLines = [];
   let eventName;
@@ -91,9 +102,9 @@ async function* parseEventStream(body) {
   }
 
   try {
-    while (true) {
+    while (!signal?.aborted) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done || signal?.aborted) break;
       buffer += decoder.decode(value, { stream: true });
       let newline;
       while ((newline = buffer.indexOf("\n")) !== -1) {
@@ -102,9 +113,12 @@ async function* parseEventStream(body) {
         if (frame) yield frame;
       }
     }
-    buffer += decoder.decode();
-    if (buffer !== "") consumeLine(buffer);
+    if (!signal?.aborted) {
+      buffer += decoder.decode();
+      if (buffer !== "") consumeLine(buffer);
+    }
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     try {
       await reader.cancel();
     } catch {
@@ -1410,9 +1424,39 @@ function parseCliArgs(args) {
   return { monitorUrl: positional[0], once, lastEventId };
 }
 
+async function nextStreamFrame(iterator, waitMs, signal, delayImpl) {
+  if (waitMs === undefined) {
+    return await iterator.next();
+  }
+  if (waitMs <= 0) {
+    return SETTLED;
+  }
+  const nextPromise = iterator.next();
+  const settleController = new AbortController();
+  const onSignalAbort = () => settleController.abort();
+  if (signal.aborted) {
+    settleController.abort();
+  } else {
+    signal.addEventListener("abort", onSignalAbort, { once: true });
+  }
+  const timerPromise = delayImpl(waitMs, settleController.signal).then(() => SETTLED);
+  try {
+    const result = await Promise.race([nextPromise, timerPromise]);
+    if (result === SETTLED) {
+      nextPromise.catch(() => {});
+    }
+    return result;
+  } finally {
+    settleController.abort();
+    signal.removeEventListener("abort", onSignalAbort);
+  }
+}
+
 export async function watchPrMonitor(monitorUrl, {
   once = false,
   lastEventId,
+  coalesceMs = ONCE_COALESCE_MS,
+  maxCoalesceMs = MAX_ONCE_COALESCE_MS,
   signal,
   fetchImpl = fetch,
   nowImpl = monotonicNow,
@@ -1450,84 +1494,123 @@ export async function watchPrMonitor(monitorUrl, {
   let reconnectWarningEmitted = false;
 
   while (!effectiveSignal.aborted) {
-    let response;
-    try {
-      response = await fetchImpl(parsedUrl, {
-        headers: {
-          Accept: "text/event-stream",
-          "Cache-Control": "no-cache",
-          ...(hasParsedEvent ? { "Last-Event-ID": cursor } : {}),
-        },
-        redirect: "manual",
-        signal: effectiveSignal,
-      });
-    } catch (error) {
-      if (effectiveSignal.aborted) return;
-      if (error instanceof PermanentMonitorError) throw error;
-      if (reconnectDelay === MAX_RECONNECT_DELAY_MS && !reconnectWarningEmitted) {
-        reportReconnectWarning("a network failure", cursor);
-        reconnectWarningEmitted = true;
-      }
-      await delayImpl(reconnectDelay, effectiveSignal);
-      reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
-      continue;
-    }
-    if (response.status === 204) {
-      if (lastPrintedId === undefined) {
-        throw permanent("monitor endpoint returned HTTP 204 before any event was received");
-      }
-      if (once) {
-        await writeChunk(
-          process.stderr,
-          `watch-pr monitor: feed ended (HTTP 204); last event id ${JSON.stringify(cursor ?? "")}; return to the root session to reconcile with get_pr\n`,
-          effectiveSignal,
-        );
-      }
-      return;
+    const requestController = new AbortController();
+    const abortRequest = () => requestController.abort();
+    if (effectiveSignal.aborted) {
+      requestController.abort();
+    } else {
+      effectiveSignal.addEventListener("abort", abortRequest, { once: true });
     }
 
+    let response;
     let connectedAt;
     let receivedEvent = false;
-    let reconnectReason = `HTTP ${response.status}`;
+    let emittedActionable = false;
+    let batchStartedAt;
+    let reconnectReason = "a network failure";
     try {
-      if (!validateResponse(response, cursor)) {
-        await response.body?.cancel();
-      } else {
-        reconnectReason = "a dropped event stream";
-        connectedAt = nowImpl();
-        for await (const frame of parseEventStream(response.body)) {
-          const parsed = parseMonitorEvent(frame);
-          cursor = parsed.id;
-          hasParsedEvent = true;
-          parsedUrl.searchParams.delete("cursor");
-          receivedEvent = true;
-          reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
-          reconnectWarningEmitted = false;
-          if (parsed.id === lastPrintedId) continue;
+      try {
+        response = await fetchImpl(parsedUrl, {
+          headers: {
+            Accept: "text/event-stream",
+            "Cache-Control": "no-cache",
+            ...(hasParsedEvent ? { "Last-Event-ID": cursor } : {}),
+          },
+          redirect: "manual",
+          signal: requestController.signal,
+        });
+      } catch (error) {
+        if (effectiveSignal.aborted) return;
+        if (error instanceof PermanentMonitorError) throw error;
+        if (reconnectDelay === MAX_RECONNECT_DELAY_MS && !reconnectWarningEmitted) {
+          reportReconnectWarning("a network failure", cursor);
+          reconnectWarningEmitted = true;
+        }
+        await delayImpl(reconnectDelay, effectiveSignal);
+        reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
+        continue;
+      }
+      if (response.status === 204) {
+        if (lastPrintedId === undefined) {
+          throw permanent("monitor endpoint returned HTTP 204 before any event was received");
+        }
+        if (once) {
+          await writeChunk(
+            process.stderr,
+            `watch-pr monitor: feed ended (HTTP 204); last event id ${JSON.stringify(cursor ?? "")}; return to the root session to reconcile with get_pr\n`,
+            effectiveSignal,
+          );
+        }
+        return;
+      }
 
-          const line = formatMonitorEvent(parsed.event);
-          lastPrintedId = parsed.id;
-          const isTerminal = parsed.event.terminalState === "merged" ||
-            parsed.event.terminalState === "closed";
-          if (line) {
-            await writeChunk(process.stdout, `${line}\n`, effectiveSignal);
-            if (effectiveSignal.aborted) return;
-          }
-          if (isTerminal) return;
-          if (once && line) {
-            await writeChunk(
-              process.stderr,
-              `watch-pr monitor: last event id ${JSON.stringify(parsed.id)}\n`,
-              effectiveSignal,
-            );
-            return;
+      reconnectReason = `HTTP ${response.status}`;
+      try {
+        if (!validateResponse(response, cursor)) {
+          await response.body?.cancel();
+        } else {
+          reconnectReason = "a dropped event stream";
+          connectedAt = nowImpl();
+          const iterator = parseEventStream(response.body, requestController.signal)[Symbol.asyncIterator]();
+          try {
+            while (true) {
+              let waitMs;
+              if (once && emittedActionable) {
+                const remainingMax = maxCoalesceMs - (nowImpl() - batchStartedAt);
+                waitMs = Math.min(coalesceMs, Math.max(0, remainingMax));
+              }
+              const step = await nextStreamFrame(iterator, waitMs, effectiveSignal, delayImpl);
+              if (step === SETTLED) {
+                requestController.abort();
+                break;
+              }
+              if (step.done) break;
+
+              const parsed = parseMonitorEvent(step.value);
+              cursor = parsed.id;
+              hasParsedEvent = true;
+              parsedUrl.searchParams.delete("cursor");
+              receivedEvent = true;
+              reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
+              reconnectWarningEmitted = false;
+              if (parsed.id === lastPrintedId) continue;
+
+              const line = formatMonitorEvent(parsed.event);
+              lastPrintedId = parsed.id;
+              const isTerminal = parsed.event.terminalState === "merged" ||
+                parsed.event.terminalState === "closed";
+              if (line) {
+                await writeChunk(process.stdout, `${line}\n`, effectiveSignal);
+                if (effectiveSignal.aborted) return;
+              }
+              if (isTerminal) return;
+              if (once && line && !emittedActionable) {
+                emittedActionable = true;
+                batchStartedAt = nowImpl();
+              }
+            }
+          } finally {
+            requestController.abort();
+            await iterator.return().catch(() => {});
           }
         }
+      } catch (error) {
+        if (effectiveSignal.aborted) return;
+        if (error instanceof PermanentMonitorError) throw error;
+        // A dropped response is transient. Reconnect from the last complete event.
       }
-    } catch (error) {
-      if (effectiveSignal.aborted) return;
-      if (error instanceof PermanentMonitorError) throw error;
-      // A dropped response is transient. Reconnect from the last complete event.
+    } finally {
+      effectiveSignal.removeEventListener("abort", abortRequest);
+    }
+
+    if (effectiveSignal.aborted) return;
+    if (once && emittedActionable) {
+      await writeChunk(
+        process.stderr,
+        `watch-pr monitor: last event id ${JSON.stringify(cursor)}\n`,
+        effectiveSignal,
+      );
+      return;
     }
     if (
       !receivedEvent &&

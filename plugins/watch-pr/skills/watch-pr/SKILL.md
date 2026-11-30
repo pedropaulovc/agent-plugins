@@ -220,7 +220,9 @@ stream end, or error:
      `send_message`, then stop. Do not retry or re-launch; the root session decides
      recovery.
    - Exit code 0 with a top-level `PR <n> finished: MERGED` or `PR <n> finished: CLOSED`
-     line: send that exact line to your parent via `send_message`, then stop without
+     line: send the event output (omitting top-level `watch-pr monitor:` diagnostic
+     lines, and keeping that exact `PR <n> finished: ...` line and any preceding event
+     lines in the batch) to your parent via `send_message`, then stop without
      re-launching.
    - Exit code 0 with a top-level `watch-pr monitor: last event id "<json-id>"` line:
      a. Collect the actionable event lines (omitting top-level `watch-pr monitor:`

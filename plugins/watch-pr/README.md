@@ -28,11 +28,13 @@ node "<absolute skill directory>/watch-pr-monitor.mjs" [--once] [--last-event-id
 
 With `--once`, the script connects using the same `?cursor=...` validation and transient
 reconnect backoff, waits past keepalives and non-actionable events, prints the first
-actionable or terminal event to stdout, writes `watch-pr monitor: last event id "<id>"`
-to stderr for nonterminal events, and exits `0`. Callers resume the next `--once` run
-with `--last-event-id "<id>"`, which sends the SSE `Last-Event-ID` header, strips any
-initial `?cursor=` query parameter, and deduplicates replays of `<id>`. Terminal `MERGED`
-and `CLOSED` events exit `0` without emitting a resume cursor.
+actionable event plus any immediately backlogged events arriving within a short settle
+window (250 ms idle, capped at 2 s) to stdout, writes
+`watch-pr monitor: last event id "<id>"` to stderr with the batch's final event ID, and
+exits `0`. Callers resume the next `--once` run with `--last-event-id "<id>"`, which
+sends the SSE `Last-Event-ID` header, strips any initial `?cursor=` query parameter, and
+deduplicates replays of `<id>`. Terminal `MERGED` and `CLOSED` events exit `0`
+immediately without emitting a resume cursor.
 
 The watcher prints:
 
