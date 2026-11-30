@@ -19,11 +19,22 @@ after first creation and contains no GitHub credential, but it is still an acces
 capability: protect it. It may appear in process arguments, transcripts, and logs.
 
 The script is bundled beside the skill. Resolve its absolute path from the installed
-skill directory and pass the URL directly:
+skill directory and pass the URL directly (or add `--once` for exit-triggered harnesses
+such as Antigravity CLI):
 
 ```text
-node "<absolute skill directory>/watch-pr-monitor.mjs" "<monitorUrl>"
+node "<absolute skill directory>/watch-pr-monitor.mjs" [--once] [--last-event-id "<id>"] "<monitorUrl>"
 ```
+
+With `--once`, the script connects using the same `?cursor=...` validation and transient
+reconnect backoff, waits past keepalives and non-actionable events, prints the first
+actionable event plus any immediately backlogged events arriving within a short settle
+window (250 ms idle, capped at 2 s) to stdout, writes
+`watch-pr monitor: last event id "<id>"` to stderr with the batch's final event ID, and
+exits `0`. Callers resume the next `--once` run with `--last-event-id "<id>"`, which
+sends the SSE `Last-Event-ID` header, strips any initial `?cursor=` query parameter, and
+deduplicates replays of `<id>`. Terminal `MERGED` and `CLOSED` events exit `0`
+immediately without emitting a resume cursor.
 
 The watcher prints:
 
@@ -41,8 +52,10 @@ terminate the process. Sustained transient failures emit one stderr warning per 
 while retries continue, so silence alone does not prove that the feed is connected.
 Short-lived streams that end without an event back off exponentially from 250 ms
 to 10 s rather than reconnecting at a fixed rate; an idle stream must remain
-connected for a minute to reset that backoff. HTTP 204 ends an already-active
-monitor without an error, but a 204 before any event is reported as a failure.
+connected for a minute to reset that backoff. HTTP 204 ends an already-active monitor without an error, and ends a resumed `--once`
+call (`--last-event-id <id>` or after advancing past a non-actionable event) by writing a
+stream-ended note to stderr and exiting `0`; a 204 before any event on a fresh start
+(including a fresh URL that carries `?cursor=`) is reported as a failure.
 
 Routine check completions and no-op webhook deliveries stay silent. A CI rerun emits one
 `checks: <name> -> <status>` record per affected check, each on its own physical line:
@@ -70,9 +83,11 @@ another client using that credential can cancel this watch by calling `unwatch_p
 - Codex and other agent harnesses use one long-lived watcher subagent.
 - Oh My Pi uses one `hub(op: "start")` process with `monitorUrl` as the script's only
   argument. No readiness pattern is required because an idle watcher emits nothing.
-- Antigravity CLI (`agy`) cannot host a watcher: a background command wakes the agent
-  only when it exits, not when it prints an event, so the skill reports that
-  same-session watching is unavailable there instead of polling.
+- Antigravity CLI (`agy`) uses one watcher subagent that runs `watch-pr-monitor.mjs
+  --once` in a reactive loop: `run_command` wakes the subagent on exit, the subagent
+  forwards the event to the root session via `send_message`, resumes with
+  `--last-event-id <id>` from the top-level stderr `last event id` line, and re-launches
+  until `PR <n> finished: MERGED|CLOSED`, an HTTP 204 stream end, or a permanent error.
 
 Prefer retaining the same watcher through intermediate events. Before replacing it,
 confirm the old process is stopped. Local launch errors can reuse a still-valid URL.

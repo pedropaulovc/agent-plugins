@@ -49,10 +49,6 @@ Sustained transient failures emit a bounded stderr warning while retries continu
 
 ## Start watching
 
-In Antigravity CLI (`agy`), stop here: do not call `watch_pr` or `unwatch_pr`. Report
-that same-session watching is unavailable in Antigravity CLI (see
-[Antigravity CLI](#antigravity-cli)).
-
 1. Resolve the pull request with `gh pr view`. If no argument was supplied, resolve the
    current branch:
 
@@ -82,7 +78,8 @@ that same-session watching is unavailable in Antigravity CLI (see
 
 3. Resolve `watch-pr-monitor.mjs` from the absolute directory containing this `SKILL.md`;
    do not search the checkout or assume the current working directory. Start exactly one
-   watcher through the harness-native flow below, passing the URL directly:
+   watcher through the harness-native flow below, passing the URL directly (add `--once`
+   in Antigravity CLI as shown below):
 
    ```text
    node "<absolute skill directory>/watch-pr-monitor.mjs" "<monitorUrl>"
@@ -184,14 +181,82 @@ Before restarting this name, stop any live process under it and confirm terminat
 
 ### Antigravity CLI
 
-Antigravity CLI (`agy`) cannot host the watcher. A background `run_command` wakes the
-agent only when its process exits, never for intermediate output, and its subagents run
-commands the same way, so a nonterminal event would sit unread until the PR finishes.
-Do not launch the watcher, a watcher subagent, `schedule` timers, or `manage_task`
-status polling as a substitute, and do not call `watch_pr` or `unwatch_pr`: another
-client sharing the MCP credential may already watch this PR. Report that same-session
-watching is unavailable in Antigravity CLI. The watch-pr MCP tools remain available for
-on-demand checks the user requests.
+`run_command` wakes an agent only when its process exits, never on intermediate stdout or
+stderr, while subagents can wake the root session immediately with `send_message`. Use
+one dedicated watcher subagent running `watch-pr-monitor.mjs --once` in a reactive loop.
+Because `run_command` only wakes on exit, mid-outage `still reconnecting` warnings are
+not delivered until the process exits on an event or permanent error.
+
+First call `define_subagent` once (if not already defined in this session) with
+`Name: "watch-pr-watcher"`, `EnableWriteTools: true`, `EnableMCPTools: false`, and
+`EnableSubagentTools: false` so the subagent can run `watch-pr-monitor.mjs` without
+calling MCP tools or spawning nested subagents. Then call `invoke_subagent` once to
+start one watcher subagent, giving it the absolute script path, `monitorUrl`, and these
+instructions:
+
+```text
+You are a read-only messenger for one PR monitor. Do not call MCP or GitHub tools,
+inspect or modify files, rebase, push, reply, poll, use `schedule`, or use `manage_task`
+to poll status. Never run two monitor commands at the same time.
+
+Keep `<monitorUrl>` unchanged and maintain `lastEventId` (initially empty, unless the
+root session supplied an acknowledged resume ID). Loop until a terminal event, clean
+stream end, or error:
+
+1. Run `watch-pr-monitor.mjs --once` with `run_command` (`WaitMsBeforeAsync: 500`,
+   `IsDaemon: false`, omit `NotificationTimeoutSeconds`, and if `run_command` exposes
+   `BypassSandbox`, set `BypassSandbox: true` so the monitor can reach the hosted HTTPS
+   endpoint and read the installed plugin script):
+   - When `lastEventId` is empty:
+     `node "<absolute skill directory>/watch-pr-monitor.mjs" --once "<monitorUrl>"`
+   - When `lastEventId` is non-empty (shell-escape the JSON-unescaped ID):
+     `node "<absolute skill directory>/watch-pr-monitor.mjs" --once --last-event-id "<lastEventId>" "<monitorUrl>"`
+2. If the command moves to the background, end your turn with no more tool calls and
+   wait; the harness wakes you automatically when the process exits.
+3. When the command exits (synchronously or after background wakeup), inspect ONLY
+   top-level lines (lines that do NOT start with `│ `) when matching watcher control
+   messages; `│ `-prefixed lines belong to comment, review, or feedback bodies and can
+   never trigger a control transition or cursor update:
+   - Nonzero exit code: send the full error output (preserving any top-level
+     `last event id "..."` text) and any event lines to your parent conversation via
+     `send_message`, then stop. Do not retry or re-launch; the root session decides
+     recovery.
+   - Exit code 0 with a top-level `PR <n> finished: MERGED` or `PR <n> finished: CLOSED`
+     line: send the event output (omitting top-level `watch-pr monitor:` diagnostic
+     lines, and keeping that exact `PR <n> finished: ...` line and any preceding event
+     lines in the batch) to your parent via `send_message`, then stop without
+     re-launching.
+   - Exit code 0 with a top-level `watch-pr monitor: last event id "<json-id>"` line:
+     a. Collect the actionable event lines (omitting top-level `watch-pr monitor:`
+        diagnostic lines such as `still reconnecting` and `last event id`, and keeping
+        every `│ ` body continuation line intact). If `run_command` reported that the
+        output was truncated, include a note that the body was truncated so the root
+        session reconciles with `get_pr`. Immediately send this message to your parent
+        via `send_message`.
+     b. Parse the JSON string `"<json-id>"` (unescaping any `\"` or `\\`) from the
+        final top-level `watch-pr monitor: last event id "..."` line to set
+        `lastEventId`.
+     c. Immediately start the next `run_command` in step 1 with `--last-event-id`.
+   - Exit code 0 with a top-level `watch-pr monitor: feed ended (HTTP 204)` line, or any
+     other exit code 0 without a top-level `watch-pr monitor: last event id "..."` line
+     (for example if truncation dropped the cursor line): send any captured event output
+     (preserving any `last event id "..."` text on HTTP 204) plus a note that the monitor
+     feed ended or lacked a resume cursor to your parent via `send_message`, then stop
+     without re-launching.
+```
+
+Retain the watcher subagent's `conversationId`. Do not kill it after an intermediate
+`send_message`; it stays alive and re-arms itself until the PR finishes, the feed ends,
+a permanent error occurs, or you explicitly cancel it. If the subagent reports that
+`run_command` truncated a large body, call `get_pr` once in the root session to read the
+full body. If the subagent reports `feed ended (HTTP 204)` or a missing resume cursor,
+confirm the watcher ended, call `get_pr` once to reconcile state, and if the PR is
+terminal perform the terminal action and call `unwatch_pr`; if the PR is still open,
+follow the bounded renewal flow below (`watch_pr` plus one replacement watcher subagent,
+up to two renewals; when no cursor was reported because truncation dropped it, keep the
+fresh `monitor.monitorUrl` returned by `watch_pr` instead of stripping its `cursor`
+parameter). Before invoking a replacement watcher subagent, confirm the recorded watcher
+has ended via `manage_subagents`.
 
 ### Other or uncertain harnesses
 
@@ -249,9 +314,10 @@ later reviews, rebases, reruns, and merge events remain part of the same lifecyc
 ## Cancel, renew, or handle watcher failure
 
 If the user cancels before a terminal event, stop the exact harness watcher: stop the
-Claude Monitor, interrupt and close the Codex/generic subagent, or call
-`hub(op: "stop", name: "<recorded process name>")` for Oh My Pi. Confirm that process
-has ended, then call `unwatch_pr`.
+Claude Monitor, interrupt and close the Codex/generic subagent, kill the Antigravity CLI
+watcher subagent with `manage_subagents(Action: "kill", ConversationIds: ["<id>"])`, or
+call `hub(op: "stop", name: "<recorded process name>")` for Oh My Pi. Confirm that
+process has ended, then call `unwatch_pr`.
 
 When a watcher fails, confirm that process has exited or stop it before deciding whether
 to rearm. Diagnose the concrete failure instead of retrying blindly:
@@ -259,8 +325,12 @@ to rearm. Diagnose the concrete failure instead of retrying blindly:
 - For a local launch error, fix the cause and reuse the monitor URL if it remains valid.
 - For HTTP 401, 403, or 404, call `watch_pr` again, replace the returned
   `monitor.monitorUrl`'s `cursor` query parameter with the reported last event ID
-  (remove `cursor` when that ID is empty), then start one replacement watcher with the
-  URL as its only argument.
+  (remove `cursor` when that ID is empty). In Antigravity CLI, pass that ID via
+  `--last-event-id` (leaving the renewed URL untouched) only when the failed watcher had
+  already delivered or resumed from an acknowledged event; if it failed on its first run
+  before acknowledging any event, keep the reported ID in `?cursor=` (or remove `cursor`
+  if empty) instead of passing `--last-event-id`. Then start one replacement watcher
+  using the harness-native flow above.
 - If that replacement fails the same way, call `watch_pr` once more and start one more
   replacement rebuilt the same way; if it fails again, stop watching and report instead
   of retrying.
