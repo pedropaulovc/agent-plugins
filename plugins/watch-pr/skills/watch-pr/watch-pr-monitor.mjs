@@ -6,7 +6,7 @@ const INITIAL_RECONNECT_DELAY_MS = 250;
 const MAX_RECONNECT_DELAY_MS = 10_000;
 const STABLE_CONNECTION_MS = 60_000;
 const VALID_TERMINAL_STATES = new Set(["watching", "merged", "closed"]);
-const USAGE = "usage: node watch-pr-monitor.mjs [--once] <monitor-url>";
+const USAGE = "usage: node watch-pr-monitor.mjs [--once] [--last-event-id <id>] <monitor-url>";
 
 class PermanentMonitorError extends Error { }
 const MAX_DETAIL_LENGTH = 1_000;
@@ -1306,31 +1306,80 @@ function reportReconnectWarning(reason, cursor) {
   );
 }
 
-async function writeChunk(stream, chunk) {
-  if (stream.write(chunk) !== false) return;
+function validateEventId(value, label) {
+  if (typeof value !== "string" || value.length === 0) {
+    throw permanent(`${label} must not be empty`);
+  }
+  if (value.length > 256) throw permanent(`${label} exceeds 256 characters`);
+  try {
+    new Headers({ "Last-Event-ID": value });
+  } catch {
+    throw permanent(`${label} is not a valid Last-Event-ID`);
+  }
+}
+
+async function writeChunk(stream, chunk, signal) {
+  if (signal?.aborted) return;
+  let immediateError;
+  const onImmediateError = (error) => {
+    immediateError = error;
+  };
+  const canListen = typeof stream.once === "function" && typeof stream.off === "function";
+  if (canListen) stream.once("error", onImmediateError);
+  let ok;
+  try {
+    ok = stream.write(chunk);
+  } catch (error) {
+    if (canListen) stream.off("error", onImmediateError);
+    throw permanent(error instanceof Error ? error.message : String(error));
+  }
+  if (canListen) stream.off("error", onImmediateError);
+  if (immediateError) {
+    throw permanent(immediateError instanceof Error ? immediateError.message : String(immediateError));
+  }
+  if (ok !== false || !canListen) return;
+
   await new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
     const cleanup = () => {
       stream.off("drain", onDrain);
+      stream.off("close", onClose);
       stream.off("error", onError);
+      signal?.removeEventListener("abort", onAbort);
     };
     const onDrain = () => {
       cleanup();
       resolve();
+    };
+    const onAbort = () => {
+      cleanup();
+      resolve();
+    };
+    const onClose = () => {
+      cleanup();
+      reject(permanent("monitor output stream closed before write completed"));
     };
     const onError = (error) => {
       cleanup();
       reject(permanent(error instanceof Error ? error.message : String(error)));
     };
     stream.once("drain", onDrain);
+    stream.once("close", onClose);
     stream.once("error", onError);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
 function parseCliArgs(args) {
   let once = false;
+  let lastEventId;
   let acceptFlags = true;
   const positional = [];
-  for (const arg of args) {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
     if (acceptFlags && arg === "--") {
       acceptFlags = false;
       continue;
@@ -1340,17 +1389,30 @@ function parseCliArgs(args) {
       once = true;
       continue;
     }
+    if (acceptFlags && (arg === "--last-event-id" || arg.startsWith("--last-event-id="))) {
+      if (lastEventId !== undefined) throw permanent(USAGE);
+      if (arg === "--last-event-id") {
+        if (index + 1 >= args.length) throw permanent(USAGE);
+        lastEventId = args[index + 1];
+        index += 1;
+      } else {
+        lastEventId = arg.slice("--last-event-id=".length);
+      }
+      validateEventId(lastEventId, "monitor last-event-id");
+      continue;
+    }
     if (acceptFlags && arg.startsWith("-")) {
       throw permanent(USAGE);
     }
     positional.push(arg);
   }
   if (positional.length !== 1) throw permanent(USAGE);
-  return { monitorUrl: positional[0], once };
+  return { monitorUrl: positional[0], once, lastEventId };
 }
 
 export async function watchPrMonitor(monitorUrl, {
   once = false,
+  lastEventId,
   signal,
   fetchImpl = fetch,
   nowImpl = monotonicNow,
@@ -1373,19 +1435,17 @@ export async function watchPrMonitor(monitorUrl, {
   }
 
   const effectiveSignal = signal ?? new AbortController().signal;
-  let cursor = parsedUrl.searchParams.get("cursor") || undefined;
-  const hasInitialCursor = cursor !== undefined;
-  let hasParsedEvent = false;
-  if (cursor !== undefined) {
-    if (cursor.length > 256) throw permanent("monitor URL cursor exceeds 256 characters");
-    try {
-      new Headers({ "Last-Event-ID": cursor });
-    } catch {
-      throw permanent("monitor URL cursor is not a valid Last-Event-ID");
-    }
+  const queryCursor = parsedUrl.searchParams.get("cursor") || undefined;
+  if (queryCursor !== undefined) {
+    validateEventId(queryCursor, "monitor URL cursor");
   }
-  if (cursor === undefined) parsedUrl.searchParams.delete("cursor");
-  let lastPrintedId;
+  if (lastEventId !== undefined) {
+    validateEventId(lastEventId, "monitor last-event-id");
+  }
+  let cursor = lastEventId ?? queryCursor;
+  let hasParsedEvent = lastEventId !== undefined;
+  let lastPrintedId = lastEventId;
+  if (cursor === undefined || hasParsedEvent) parsedUrl.searchParams.delete("cursor");
   let reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
   let reconnectWarningEmitted = false;
 
@@ -1413,13 +1473,14 @@ export async function watchPrMonitor(monitorUrl, {
       continue;
     }
     if (response.status === 204) {
-      if (lastPrintedId === undefined && !(once && hasInitialCursor)) {
+      if (lastPrintedId === undefined) {
         throw permanent("monitor endpoint returned HTTP 204 before any event was received");
       }
       if (once) {
         await writeChunk(
           process.stderr,
           `watch-pr monitor: feed ended (HTTP 204); last event id ${JSON.stringify(cursor ?? "")}; return to the root session to reconcile with get_pr\n`,
+          effectiveSignal,
         );
       }
       return;
@@ -1448,12 +1509,16 @@ export async function watchPrMonitor(monitorUrl, {
           lastPrintedId = parsed.id;
           const isTerminal = parsed.event.terminalState === "merged" ||
             parsed.event.terminalState === "closed";
-          if (line) await writeChunk(process.stdout, `${line}\n`);
+          if (line) {
+            await writeChunk(process.stdout, `${line}\n`, effectiveSignal);
+            if (effectiveSignal.aborted) return;
+          }
           if (isTerminal) return;
           if (once && line) {
             await writeChunk(
               process.stderr,
               `watch-pr monitor: last event id ${JSON.stringify(parsed.id)}\n`,
+              effectiveSignal,
             );
             return;
           }
@@ -1484,14 +1549,14 @@ export async function watchPrMonitor(monitorUrl, {
 }
 
 async function main() {
-  const { monitorUrl, once } = parseCliArgs(process.argv.slice(2));
+  const { monitorUrl, once, lastEventId } = parseCliArgs(process.argv.slice(2));
 
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
-    await watchPrMonitor(monitorUrl, { once, signal: controller.signal });
+    await watchPrMonitor(monitorUrl, { once, lastEventId, signal: controller.signal });
   } finally {
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);

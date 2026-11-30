@@ -23,14 +23,16 @@ skill directory and pass the URL directly (or add `--once` for exit-triggered ha
 such as Antigravity CLI):
 
 ```text
-node "<absolute skill directory>/watch-pr-monitor.mjs" [--once] "<monitorUrl>"
+node "<absolute skill directory>/watch-pr-monitor.mjs" [--once] [--last-event-id "<id>"] "<monitorUrl>"
 ```
 
 With `--once`, the script connects using the same `?cursor=...` validation and transient
 reconnect backoff, waits past keepalives and non-actionable events, prints the first
 actionable or terminal event to stdout, writes `watch-pr monitor: last event id "<id>"`
-to stderr for nonterminal events so the caller can resume from `?cursor=<id>`, and exits
-`0`. Terminal `MERGED` and `CLOSED` events exit `0` without emitting a resume cursor.
+to stderr for nonterminal events, and exits `0`. Callers resume the next `--once` run
+with `--last-event-id "<id>"`, which sends the SSE `Last-Event-ID` header, strips any
+initial `?cursor=` query parameter, and deduplicates replays of `<id>`. Terminal `MERGED`
+and `CLOSED` events exit `0` without emitting a resume cursor.
 
 The watcher prints:
 
@@ -49,9 +51,9 @@ while retries continue, so silence alone does not prove that the feed is connect
 Short-lived streams that end without an event back off exponentially from 250 ms
 to 10 s rather than reconnecting at a fixed rate; an idle stream must remain
 connected for a minute to reset that backoff. HTTP 204 ends an already-active monitor without an error, and ends a resumed `--once`
-call (with a `?cursor=` parameter or after advancing past a non-actionable event) by
-writing a stream-ended note to stderr and exiting `0`; a 204 before any event on a
-cursorless `--once` call or on a streaming start is reported as a failure.
+call (`--last-event-id <id>` or after advancing past a non-actionable event) by writing a
+stream-ended note to stderr and exiting `0`; a 204 before any event on a fresh start
+(including a fresh URL that carries `?cursor=`) is reported as a failure.
 
 Routine check completions and no-op webhook deliveries stay silent. A CI rerun emits one
 `checks: <name> -> <status>` record per affected check, each on its own physical line:
@@ -81,9 +83,9 @@ another client using that credential can cancel this watch by calling `unwatch_p
   argument. No readiness pattern is required because an idle watcher emits nothing.
 - Antigravity CLI (`agy`) uses one watcher subagent that runs `watch-pr-monitor.mjs
   --once` in a reactive loop: `run_command` wakes the subagent on exit, the subagent
-  forwards the event to the root session via `send_message`, updates `?cursor=<id>` from
-  the stderr `last event id` line, and re-launches until `PR <n> finished: MERGED|CLOSED`,
-  an HTTP 204 stream end, or a permanent error.
+  forwards the event to the root session via `send_message`, resumes with
+  `--last-event-id <id>` from the top-level stderr `last event id` line, and re-launches
+  until `PR <n> finished: MERGED|CLOSED`, an HTTP 204 stream end, or a permanent error.
 
 Prefer retaining the same watcher through intermediate events. Before replacing it,
 confirm the old process is stopped. Local launch errors can reuse a still-valid URL.
