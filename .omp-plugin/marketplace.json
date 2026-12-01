@@ -1,0 +1,98 @@
+{
+  "name": "agent-plugins",
+  "description": "Pedro's personal plugin marketplace for Oh My Pi (OMP): the Claude Code catalog plus OMP-only plugins",
+  "owner": {
+    "name": "Pedro Paulo Vezza Campos",
+    "email": "pedro@vezza.com.br"
+  },
+  "plugins": [
+    {
+      "name": "windows-bash-guard",
+      "source": "./plugins/windows-bash-guard"
+    },
+    {
+      "name": "unrelated-issue-detector",
+      "source": "./plugins/unrelated-issue-detector"
+    },
+    {
+      "name": "mediocrity-detector",
+      "source": "./plugins/mediocrity-detector"
+    },
+    {
+      "name": "gh-issue",
+      "source": "./plugins/gh-issue"
+    },
+    {
+      "name": "pr-comments",
+      "source": "./plugins/pr-comments"
+    },
+    {
+      "name": "watch-pr",
+      "source": "./plugins/watch-pr"
+    },
+    {
+      "name": "worktree-reset",
+      "source": "./plugins/worktree-reset"
+    },
+    {
+      "name": "superpowers",
+      "source": "./plugins/superpowers"
+    },
+    {
+      "name": "gstack-entrepreneur",
+      "source": "./plugins/gstack-entrepreneur"
+    },
+    {
+      "name": "developing-solidworks",
+      "source": "./plugins/developing-solidworks"
+    },
+    {
+      "name": "developing-solidworks-mcp",
+      "source": "./plugins/developing-solidworks-mcp"
+    },
+    {
+      "name": "no-fetch",
+      "source": "./plugins/no-fetch"
+    },
+    {
+      "name": "playwright-cli-headed",
+      "source": "./plugins/playwright-cli-headed"
+    },
+    {
+      "name": "command-chain-separator",
+      "source": "./plugins/command-chain-separator"
+    },
+    {
+      "name": "alt-text",
+      "source": "./plugins/alt-text"
+    },
+    {
+      "name": "cloudflare-temp-accounts",
+      "source": "./plugins/cloudflare-temp-accounts"
+    },
+    {
+      "name": "memory-to-repo",
+      "source": "./plugins/memory-to-repo"
+    },
+    {
+      "name": "onepassword",
+      "source": "./plugins/onepassword"
+    },
+    {
+      "name": "omp-persist-system-prompt",
+      "source": "./plugins/omp-persist-system-prompt"
+    },
+    {
+      "name": "omp-ask-image-guard",
+      "source": "./plugins/omp-ask-image-guard"
+    },
+    {
+      "name": "pedro-microblog",
+      "source": "./plugins/pedro-microblog"
+    },
+    {
+      "name": "dsh-context-details",
+      "source": "./plugins/dsh-context-details"
+    }
+  ]
+}

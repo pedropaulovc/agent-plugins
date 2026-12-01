@@ -50,13 +50,14 @@ Supported: `mediocrity-detector`, `unrelated-issue-detector`, `playwright-cli-he
 
 ### Oh My Pi (OMP)
 
-OMP extensions (`omp-persist-system-prompt`, `omp-ask-image-guard`) load from a clone of this repository:
+Add the marketplace and install plugins by name:
 
 ```bash
-omp install ./plugins/<plugin-name>
+omp plugin marketplace add pedropaulovc/agent-plugins
+omp plugin install <plugin-name>@agent-plugins
 ```
 
-`omp-ask-image-guard` is published for OMP only; it has no Claude Code or Codex marketplace entry.
+OMP reads `.omp-plugin/marketplace.json`, which lists every Claude Code plugin plus the OMP-only `omp-ask-image-guard`. That plugin has no Claude Code or Codex marketplace entry.
 
 ### DeepSeek Harness
 

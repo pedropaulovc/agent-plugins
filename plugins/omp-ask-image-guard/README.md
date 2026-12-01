@@ -2,7 +2,7 @@
 
 ![OMP Ask Image Guard plugin icon](icon.svg)
 
-This package provides an Oh My Pi (OMP) extension that inspects pictures in `ask` tool forms before the form opens. It is published for OMP only, with no Claude Code, Codex, or Antigravity CLI manifest. Install it from a clone of this repository with `omp install ./plugins/omp-ask-image-guard`.
+This package provides an Oh My Pi (OMP) extension that inspects pictures in `ask` tool forms before the form opens. It is published for OMP only, through the repository's `.omp-plugin/marketplace.json`, with no Claude Code, Codex, or Antigravity CLI manifest. Install it with `omp plugin install omp-ask-image-guard@agent-plugins` after `omp plugin marketplace add pedropaulovc/agent-plugins`.
 
 The form is parsed with OMP's own HTML parser and the same root (the first `<form>`, else the whole document), so the extension sees exactly the `<img src>` and inline `<svg>` pictures the form draws.
 
