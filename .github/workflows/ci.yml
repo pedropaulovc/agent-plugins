@@ -24,7 +24,8 @@ jobs:
       - name: Check marketplace.json sources match plugins/ directories
         run: |
           manifest=$(jq -r '.plugins[].source' .claude-plugin/marketplace.json | sort)
-          actual=$(find plugins -mindepth 1 -maxdepth 1 -type d | sed 's|^|./|' | sort)
+          # OMP-only plugins ship no Claude manifest and stay out of the marketplaces.
+          actual=$(find plugins -mindepth 2 -maxdepth 3 -path '*/.claude-plugin/plugin.json' | sed 's|/.claude-plugin/plugin.json$||; s|^|./|' | sort)
           missing=$(comm -23 <(echo "$manifest") <(echo "$actual"))
           orphans=$(comm -13 <(echo "$manifest") <(echo "$actual"))
           fail=0
@@ -82,6 +83,8 @@ jobs:
             plugin_dir=${package%/package.json}
             # Superpowers owns its upstream package version independently.
             [[ $plugin_dir == plugins/superpowers ]] && continue
+            # OMP-only plugins have no Claude manifest to match.
+            [[ -f $plugin_dir/.claude-plugin/plugin.json ]] || continue
             package_version=$(jq -r .version "$package")
             claude_version=$(jq -r .version "$plugin_dir/.claude-plugin/plugin.json")
             if [[ $package_version != "$claude_version" ]]; then
