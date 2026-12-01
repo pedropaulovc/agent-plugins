@@ -2,6 +2,7 @@
 
 - Any changes to plugin code must also bump the plugin's version in its `plugin.json`, NOT the marketplace version. Plugins that also ship a `.codex-plugin/plugin.json` (all except `no-fetch`) or an `.antigravity-plugin/plugin.json` must keep those manifests' `version` in sync with `.claude-plugin/plugin.json`.
 - When adding, renaming, or removing a plugin, update the "All plugins" table in `README.md` and both marketplace files: `.claude-plugin/marketplace.json` for Claude Code and `.agents/plugins/marketplace.json` for Codex. Omit `no-fetch` from the Codex marketplace because Codex routes web access through a hosted `web_search` tool that hooks cannot intercept. Skip these updates only if the user explicitly says so.
+- OMP-only plugins (currently `omp-ask-image-guard`) ship only `package.json` with an `omp.extensions` entry: no `.claude-plugin/`, `.codex-plugin/`, or `.antigravity-plugin/` manifest, and no entry in either marketplace file. List them in the README "All plugins" table only. CI treats a plugin directory as OMP-only when it lacks `.claude-plugin/plugin.json` and has a non-empty `omp.extensions`, fails it if it ships a Codex or Antigravity manifest, and reports any other directory missing from the Claude marketplace.
 - A skill marked `disable-model-invocation: true` in Claude Code must also ship `skills/<name>/agents/openai.yaml` with `policy.allow_implicit_invocation: false` when the plugin is exposed to Codex. Codex ignores the Claude frontmatter and enables implicit invocation by default. This rule currently applies to `worktree-reset/reset`, `gh-issue/issue`, and `pr-comments/comments`.
 - When bumping the `superpowers` plugin version, also run:
   ```
@@ -49,6 +50,7 @@
 ### OMP persistence
 
 - `omp-persist-system-prompt` stores each distinct effective system prompt and provider tool context as hidden custom session metadata for transcript indexing.
+- `omp-ask-image-guard` parses `ask` forms with OMP's own `@oh-my-pi/pi-utils/dom` and the same root as `parseHtmlForm`, so it checks exactly the pictures the form draws (`<img src>` and inline `<svg>`). Its node tests remap that import to `linkedom` with `module.registerHooks`.
 
 ### Interactive authentication tooling
 

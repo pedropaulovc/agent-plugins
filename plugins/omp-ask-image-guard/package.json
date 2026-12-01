@@ -1,0 +1,24 @@
+{
+  "name": "@pedropaulovc/omp-ask-image-guard",
+  "version": "0.1.0",
+  "description": "Keep base64 images and SVG out of OMP ask forms",
+  "author": {
+    "name": "Pedro Paulo Vezza Campos",
+    "email": "pedro@vezza.com.br"
+  },
+  "homepage": "https://go.vza.net/agent-plugins/omp-ask-image-guard/docs",
+  "repository": "https://github.com/pedropaulovc/agent-plugins",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "omp",
+    "pi-package",
+    "ask",
+    "images"
+  ],
+  "omp": {
+    "extensions": [
+      "./extensions/ask-image-guard.ts"
+    ]
+  }
+}

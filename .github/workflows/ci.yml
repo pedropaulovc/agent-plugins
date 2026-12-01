@@ -24,10 +24,28 @@ jobs:
       - name: Check marketplace.json sources match plugins/ directories
         run: |
           manifest=$(jq -r '.plugins[].source' .claude-plugin/marketplace.json | sort)
-          actual=$(find plugins -mindepth 1 -maxdepth 1 -type d | sed 's|^|./|' | sort)
+          fail=0
+          actual=""
+          for dir in plugins/*/; do
+            dir=${dir%/}
+            # OMP-only plugins: no Claude manifest, an omp.extensions entry, and no other harness manifest.
+            if [[ ! -f $dir/.claude-plugin/plugin.json ]] && jq -e '.omp.extensions | type == "array" and length > 0' "$dir/package.json" >/dev/null 2>&1; then
+              for stray in "$dir/.codex-plugin/plugin.json" "$dir/.antigravity-plugin/plugin.json"; do
+                [[ -f $stray ]] || continue
+                echo "::error file=$stray::OMP-only plugin $dir must not ship $stray"
+                fail=1
+              done
+              continue
+            fi
+            if [[ ! -f $dir/.claude-plugin/plugin.json ]]; then
+              echo "::error::$dir has no .claude-plugin/plugin.json and is not an OMP-only plugin"
+              fail=1
+            fi
+            actual+="./$dir"$'\n'
+          done
+          actual=$(printf '%s' "$actual" | sort)
           missing=$(comm -23 <(echo "$manifest") <(echo "$actual"))
           orphans=$(comm -13 <(echo "$manifest") <(echo "$actual"))
-          fail=0
           if [[ -n "$missing" ]]; then
             echo "::error::marketplace.json references directories that don't exist:"
             echo "$missing" | sed 's/^/  /'
@@ -72,6 +90,9 @@ jobs:
       - name: Test memory usage scanner and hook ranking contract
         run: npm run test:usage
 
+      - name: Test OMP ask image guard extension
+        run: npm run test:omp-ask-image-guard
+
       - name: Check OpenCode package versions match plugin manifests
         run: |
           fail=0
@@ -79,6 +100,8 @@ jobs:
             plugin_dir=${package%/package.json}
             # Superpowers owns its upstream package version independently.
             [[ $plugin_dir == plugins/superpowers ]] && continue
+            # OMP-only plugins have no Claude manifest to match.
+            [[ -f $plugin_dir/.claude-plugin/plugin.json ]] || continue
             package_version=$(jq -r .version "$package")
             claude_version=$(jq -r .version "$plugin_dir/.claude-plugin/plugin.json")
             if [[ $package_version != "$claude_version" ]]; then
