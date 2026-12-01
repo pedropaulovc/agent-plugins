@@ -29,13 +29,17 @@ jobs:
           for dir in plugins/*/; do
             dir=${dir%/}
             # OMP-only plugins: no Claude manifest, an omp.extensions entry, and no other harness manifest.
-            if [[ ! -f $dir/.claude-plugin/plugin.json ]] && jq -e '(.omp.extensions | length) > 0' "$dir/package.json" >/dev/null 2>&1; then
+            if [[ ! -f $dir/.claude-plugin/plugin.json ]] && jq -e '.omp.extensions | type == "array" and length > 0' "$dir/package.json" >/dev/null 2>&1; then
               for stray in "$dir/.codex-plugin/plugin.json" "$dir/.antigravity-plugin/plugin.json"; do
                 [[ -f $stray ]] || continue
                 echo "::error file=$stray::OMP-only plugin $dir must not ship $stray"
                 fail=1
               done
               continue
+            fi
+            if [[ ! -f $dir/.claude-plugin/plugin.json ]]; then
+              echo "::error::$dir has no .claude-plugin/plugin.json and is not an OMP-only plugin"
+              fail=1
             fi
             actual+="./$dir"$'\n'
           done
