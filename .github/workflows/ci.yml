@@ -72,6 +72,9 @@ jobs:
       - name: Test memory usage scanner and hook ranking contract
         run: npm run test:usage
 
+      - name: Test OMP ask image guard extension
+        run: npm run test:omp-ask-image-guard
+
       - name: Check OpenCode package versions match plugin manifests
         run: |
           fail=0

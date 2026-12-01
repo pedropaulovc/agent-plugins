@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">OMP Ask Image Guard plugin</title>
+  <desc id="desc">A picture frame inside a form, guarded by a shield.</desc>
+  <rect width="128" height="128" rx="28" fill="#202536"/>
+  <rect x="20" y="24" width="72" height="56" rx="8" fill="#313c55" stroke="#9dc8f4" stroke-width="4"/>
+  <circle cx="40" cy="42" r="7" fill="#f4d29d"/>
+  <path d="M26 74l20-18 14 12 12-10 16 16" fill="none" stroke="#9dc8f4" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M90 62l18 6v14c0 12-8 20-18 24-10-4-18-12-18-24V68Z" fill="#3f8f6b" stroke="#c8f4dd" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M82 84l6 6 11-12" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -104,6 +104,7 @@ These plugins target specific tools, workflows, or the author's setup. Some requ
 | [pr-comments](plugins/pr-comments) | Skill | Fetches unresolved PR comments for review and reply |
 | [watch-pr](plugins/watch-pr) | MCP Server + Skill + Watcher | `/watch-pr` keeps one long-lived, same-session watcher on durable GitHub PR events and acts on CI, rebases, reviews, feedback, and merge or closure |
 | [omp-persist-system-prompt](plugins/omp-persist-system-prompt) | OMP Extension | Makes effective system prompts and provider tool context available for transcript indexing |
+| [omp-ask-image-guard](plugins/omp-ask-image-guard) | OMP Extension | Moves base64 PNG/JPEG pictures in `ask` forms to `file://` paths and rejects SVG pictures with instructions to convert them to PNG |
 | [dsh-context-details](plugins/dsh-context-details) | DSH Plugin | Adds per-tool and per-skill token estimates to the composer context usage menu |
 | [command-chain-separator](plugins/command-chain-separator) | Hook | Adds a visible separator between Bash commands joined by `&&` or `;` so each command's output is easy to read |
 | [developing-solidworks](plugins/developing-solidworks) | Skills | Guides C# development against the SolidWorks .NET COM API |
