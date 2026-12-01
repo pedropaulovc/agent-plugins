@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -26,12 +26,16 @@ const PNG_BYTES = Buffer.from(PNG_BASE64, "base64");
 const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
 const PNG_URI = `data:image/png;base64,${PNG_BASE64}`;
 
-const originalTmpdir = process.env.TMPDIR;
+// os.tmpdir() reads TMPDIR on POSIX and TEMP/TMP on Windows.
+const TMP_VARIABLES = ["TMPDIR", "TEMP", "TMP"];
+const originalTmp = Object.fromEntries(TMP_VARIABLES.map(name => [name, process.env[name]]));
 const scratchRoot = await mkdtemp(join(tmpdir(), "ask-image-guard-test-"));
+const posix = process.getuid !== undefined;
 let handler;
 
 beforeEach(async () => {
-	process.env.TMPDIR = await mkdtemp(join(scratchRoot, "tmp-"));
+	const isolated = await mkdtemp(join(scratchRoot, "tmp-"));
+	for (const name of TMP_VARIABLES) process.env[name] = isolated;
 	const handlers = [];
 	askImageGuard({
 		on(event, registered) {
@@ -43,7 +47,10 @@ beforeEach(async () => {
 });
 
 after(async () => {
-	process.env.TMPDIR = originalTmpdir;
+	for (const name of TMP_VARIABLES) {
+		if (originalTmp[name] === undefined) delete process.env[name];
+		else process.env[name] = originalTmp[name];
+	}
 	await rm(scratchRoot, { recursive: true, force: true });
 });
 
@@ -86,8 +93,10 @@ test("moves base64 PNG and JPEG pictures into private content-addressed files", 
 	assert.deepEqual(await readFile(fileURLToPath(rewritten[0].src)), PNG_BYTES);
 	assert.deepEqual(await readFile(fileURLToPath(rewritten[1].src)), JPEG_BYTES);
 	assert.equal((await writtenFiles()).length, 2, "no temp files left behind");
-	assert.equal((await stat(imageDirectory())).mode & 0o777, 0o700);
-	assert.equal((await stat(fileURLToPath(rewritten[0].src))).mode & 0o777, 0o600);
+	if (posix) {
+		assert.equal((await stat(imageDirectory())).mode & 0o777, 0o700);
+		assert.equal((await stat(fileURLToPath(rewritten[0].src))).mode & 0o777, 0o600);
+	}
 	assert.ok(result.input.html.includes("<p>keep</p>"));
 	assert.ok(result.input.html.includes('name="pick"'));
 	assert.match(result.additionalContext, /Moved 3 embedded PNG\/JPEG/);
@@ -109,6 +118,36 @@ test("wraps form-less HTML in a form so OMP parses the rewrite the same way", as
 	const result = await ask(`<p>pick</p><img src="${PNG_URI}"><input name="x">`);
 
 	assert.match(result.input.html, /^<form><p>pick<\/p><img src="file:\/\/[^"]+\.png"><input name="x"><\/form>$/);
+});
+
+test("unwraps a full form-less document from <body> without nesting the doctype", async () => {
+	const result = await ask(
+		`<!DOCTYPE html><html><head><title>t</title></head><body><p>pick</p><img src="${PNG_URI}"><input name="x"></body></html>`,
+	);
+
+	assert.match(result.input.html, /^<form><p>pick<\/p><img src="file:\/\/[^"]+\.png"><input name="x"><\/form>$/);
+});
+
+test("reuses an existing content-addressed file instead of rewriting it", async () => {
+	const first = images((await ask(`<form><img src="${PNG_URI}"><input name="x"></form>`)).input.html)[0].src;
+	const before = await stat(fileURLToPath(first));
+	const second = images((await ask(`<form><img src="${PNG_URI}"><input name="x"></form>`)).input.html)[0].src;
+
+	assert.equal(second, first);
+	assert.equal((await stat(fileURLToPath(second))).ino, before.ino);
+});
+
+test("refuses an image directory that is a symlink or open to other users, writing nothing", { skip: !posix }, async () => {
+	const target = await mkdtemp(join(scratchRoot, "elsewhere-"));
+	await symlink(target, imageDirectory());
+	await assert.rejects(ask(`<form><img src="${PNG_URI}"><input name="x"></form>`), /not a directory/);
+	assert.deepEqual(await readdir(target), []);
+
+	await rm(imageDirectory());
+	await mkdir(imageDirectory());
+	await chmod(imageDirectory(), 0o755);
+	await assert.rejects(ask(`<form><img src="${PNG_URI}"><input name="x"></form>`), /must be a private directory/);
+	assert.deepEqual(await writtenFiles(), []);
 });
 
 test("blocks SVG pictures with instructions to convert them to PNG, before writing anything", async () => {
@@ -149,6 +188,10 @@ test("passes through other tools, remote and file pictures, other formats, and m
 		'<img src="data:image/gif;base64,R0lGOD">',
 		'<img src="data:image/png;base64,">',
 		'<img src="data:image/png;base64,!!!">',
+		'<img src="data:image/png;base64,AA=">',
+		'<img src="data:image/png;base64,AAAA==">',
+		'<img src="data:image/png;base64,AAAAA==">',
+		'<img src="data:image/png;base64,AAAA%A0AAAA">',
 		'<img src="data:constructor,hello">',
 		'<img src="data:__proto__,hello">',
 	];

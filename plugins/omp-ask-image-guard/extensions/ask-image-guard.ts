@@ -23,12 +23,15 @@ export const SVG_REJECTION = [
 	"then reference the PNG by file path in <img src> and call ask again.",
 ].join(" ");
 
+const DOCUMENT_TYPE_NODE = 10;
+
 type PayloadEncoding = "base64" | "percent";
 
-interface DataUri {
+interface DataUriHeader {
 	mime: string;
 	encoding: PayloadEncoding;
-	payload: string;
+	/** Index of the first payload character in the `src` string. */
+	payloadStart: number;
 }
 
 interface RasterImage {
@@ -73,26 +76,28 @@ function isSvgImage(image: Element): boolean {
 	const src = image.getAttribute("src")?.trim();
 	if (!src) return false;
 
-	const dataUri = parseDataUri(src);
-	if (dataUri) return dataUri.mime === "image/svg+xml";
+	const header = parseDataUriHeader(src);
+	if (header) return header.mime === "image/svg+xml";
 
 	return SVG_PATH.test(src.split(/[?#]/, 1)[0] ?? "");
 }
 
 function rasterImage(element: Element): RasterImage[] {
-	const dataUri = parseDataUri(element.getAttribute("src")?.trim() ?? "");
-	if (!dataUri) return [];
+	const src = element.getAttribute("src")?.trim() ?? "";
+	const header = parseDataUriHeader(src);
+	if (!header) return [];
 
-	const extension = RASTER_EXTENSIONS.get(dataUri.mime);
+	const extension = RASTER_EXTENSIONS.get(header.mime);
 	if (!extension) return [];
 
-	const bytes = decodePayload(dataUri);
+	const bytes = decodePayload(src, header);
 	if (!bytes || bytes.length === 0) return [];
 
 	return [{ element, bytes, extension }];
 }
 
-function parseDataUri(src: string): DataUri | undefined {
+/** Reads only the part before the first comma; the payload is touched once the MIME type qualifies. */
+function parseDataUriHeader(src: string): DataUriHeader | undefined {
 	if (!/^data:/i.test(src)) return undefined;
 
 	const comma = src.indexOf(",");
@@ -102,20 +107,26 @@ function parseDataUri(src: string): DataUri | undefined {
 		.slice(5, comma)
 		.split(";")
 		.map(part => part.trim().toLowerCase());
-	const fragment = src.indexOf("#", comma);
 	return {
 		mime: params[0] ?? "",
 		encoding: params.slice(1).includes("base64") ? "base64" : "percent",
-		payload: src.slice(comma + 1, fragment < 0 ? undefined : fragment),
+		payloadStart: comma + 1,
 	};
 }
 
 /** Returns undefined for a malformed payload so the picture is left for OMP to report. */
-function decodePayload({ encoding, payload }: DataUri): Buffer | undefined {
+function decodePayload(src: string, { encoding, payloadStart }: DataUriHeader): Buffer | undefined {
+	const fragment = src.indexOf("#", payloadStart);
+	const payload = src.slice(payloadStart, fragment < 0 ? undefined : fragment);
 	if (encoding === "percent") return percentDecode(payload);
 
-	const text = (payload.includes("%") ? percentDecode(payload).toString("latin1") : payload).replace(/\s+/g, "");
+	// WHATWG forgiving-base64: ASCII whitespace only; padded input must be a whole number of quads.
+	const text = (payload.includes("%") ? percentDecode(payload).toString("latin1") : payload).replace(
+		/[\t\n\f\r ]+/g,
+		"",
+	);
 	if (text.length % 4 === 1 || !BASE64_PAYLOAD.test(text)) return undefined;
+	if (text.endsWith("=") && text.length % 4 !== 0) return undefined;
 	return Buffer.from(text, "base64");
 }
 
@@ -165,17 +176,30 @@ async function ensurePrivateDirectory(directory: string): Promise<void> {
 	}
 }
 
-/** Write a sibling temp file and rename it into place, so a reader never sees a truncated picture. */
+/**
+ * Content-addressed: an existing file of the same size already holds these bytes. Otherwise write a
+ * sibling temp file and rename it into place, so a reader never sees a truncated picture.
+ */
 async function writeImage(path: string, bytes: Buffer): Promise<string> {
+	const url = pathToFileURL(path).href;
+	if (await holdsImage(path, bytes)) return url;
+
 	const temporary = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
 	try {
 		await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
 		await rename(temporary, path);
 	} catch (error) {
 		await rm(temporary, { force: true });
+		// A concurrent call published the same hash while a reader held it open (Windows EPERM/EBUSY).
+		if (await holdsImage(path, bytes)) return url;
 		throw error;
 	}
-	return pathToFileURL(path).href;
+	return url;
+}
+
+async function holdsImage(path: string, bytes: Buffer): Promise<boolean> {
+	const stats = await lstat(path).catch(() => undefined);
+	return stats?.isFile() === true && stats.size === bytes.length;
 }
 
 /** OMP reads only the first <form>; wrap form-less HTML in one so the output parses the same way. */
@@ -183,7 +207,10 @@ function serializeForm(document: Document): string {
 	const form = document.querySelector("form");
 	if (form) return form.outerHTML;
 
+	// A full document keeps its content in <body> (or <html>); never move <!DOCTYPE> or <html> into the form.
+	const html = document.documentElement?.localName === "html" ? document.documentElement : undefined;
+	const source = document.querySelector("body") ?? html ?? document;
 	const wrapper = document.createElement("form");
-	wrapper.append(...document.childNodes);
+	wrapper.append(...[...source.childNodes].filter(node => node.nodeType !== DOCUMENT_TYPE_NODE));
 	return wrapper.outerHTML;
 }

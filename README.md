@@ -13,7 +13,7 @@ A collection of Claude Code, OpenAI Codex, OpenCode, Oh My Pi (OMP), Antigravity
 
 ### OpenAI Codex CLI
 
-Every plugin except `no-fetch` is available from the Codex marketplace:
+Every plugin except `no-fetch` and the OMP-only `omp-ask-image-guard` is available from the Codex marketplace:
 
 ```bash
 codex plugin marketplace add pedropaulovc/agent-plugins
