@@ -233,6 +233,18 @@
       "category": "Developer Tools"
     },
     {
+      "name": "omp-ask-image-guard",
+      "source": {
+        "source": "local",
+        "path": "./plugins/omp-ask-image-guard"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
       "name": "dsh-context-details",
       "source": {
         "source": "local",

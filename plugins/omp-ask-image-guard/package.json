@@ -1,0 +1,17 @@
+{
+  "name": "@pedropaulovc/omp-ask-image-guard",
+  "version": "0.1.0",
+  "description": "Keep base64 images and SVG out of OMP ask forms",
+  "type": "module",
+  "keywords": [
+    "omp",
+    "pi-package",
+    "ask",
+    "images"
+  ],
+  "omp": {
+    "extensions": [
+      "./extensions/ask-image-guard.ts"
+    ]
+  }
+}

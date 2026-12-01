@@ -83,6 +83,10 @@
       "source": "./plugins/omp-persist-system-prompt"
     },
     {
+      "name": "omp-ask-image-guard",
+      "source": "./plugins/omp-ask-image-guard"
+    },
+    {
       "name": "pedro-microblog",
       "source": "./plugins/pedro-microblog"
     },
