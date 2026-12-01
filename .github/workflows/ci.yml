@@ -15,7 +15,27 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Validate marketplace.json
-        run: jq empty .claude-plugin/marketplace.json
+        run: jq empty .claude-plugin/marketplace.json .omp-plugin/marketplace.json
+      - name: Check the OMP catalog is the Claude catalog plus OMP-only plugins
+        run: |
+          # OMP reads .omp-plugin/marketplace.json instead of the Claude catalog when it exists.
+          expected=$(
+            {
+              jq -c '.plugins[]' .claude-plugin/marketplace.json
+              for dir in plugins/*/; do
+                dir=${dir%/}
+                [[ -f $dir/.claude-plugin/plugin.json ]] && continue
+                jq -e '.omp.extensions | type == "array" and length > 0' "$dir/package.json" >/dev/null 2>&1 || continue
+                jq -cn --arg name "${dir#plugins/}" --arg source "./$dir" '{name: $name, source: $source}'
+              done
+            } | sort
+          )
+          actual=$(jq -c '.plugins[]' .omp-plugin/marketplace.json | sort)
+          if [[ $expected != "$actual" ]]; then
+            echo "::error file=.omp-plugin/marketplace.json::OMP catalog must equal the Claude catalog plus OMP-only plugins"
+            diff <(echo "$expected") <(echo "$actual") || true
+            exit 1
+          fi
 
   validate-plugins:
     runs-on: ubuntu-latest
