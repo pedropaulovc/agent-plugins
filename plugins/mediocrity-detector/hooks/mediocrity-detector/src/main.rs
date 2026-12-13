@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::env;
 use std::fs;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::process;
 
@@ -55,41 +55,126 @@ const CODE_MARKERS: &[&str] = &["TODO", "FIXME", "HACK", "XXX"];
 /// "temporary". Matched case-insensitively.
 const EXCEPTIONS: &[&str] = &["TemporaryDirectory"];
 
-fn sanitize_session_id(session_id: &str) -> String {
-    session_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-                c
-            } else {
-                '_'
+/// Deterministic 128-bit FNV-1a hash (two domain-separated 64-bit lanes) so
+/// offset filenames are fixed-length, collision-resistant, and bound to both
+/// the session ID and the transcript path without extra crate dependencies.
+fn offset_key_hex(session_id: &str, transcript_path: &str) -> String {
+    fn fnv1a_64(seed: u64, parts: &[&[u8]]) -> u64 {
+        let mut h = seed;
+        for part in parts {
+            for &b in *part {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0000_0100_0000_01b3);
             }
-        })
-        .collect()
+            h ^= 0xff;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    }
+    let lo = fnv1a_64(
+        0xcbf2_9ce4_8422_2325,
+        &[b"lo", session_id.as_bytes(), transcript_path.as_bytes()],
+    );
+    let hi = fnv1a_64(
+        0x8422_2325_cbf2_9ce4,
+        &[b"hi", transcript_path.as_bytes(), session_id.as_bytes()],
+    );
+    format!("{lo:016x}{hi:016x}")
 }
 
-fn offset_path(session_id: &str) -> PathBuf {
+fn offset_path(session_id: &str, transcript_path: &str) -> PathBuf {
     let mut p = env::temp_dir();
     p.push(format!(
         "mediocrity-detector-{}.offset",
-        sanitize_session_id(session_id)
+        offset_key_hex(session_id, transcript_path)
     ));
     p
 }
 
-fn read_offset(session_id: &str) -> Option<u64> {
-    fs::read_to_string(offset_path(session_id))
+fn read_offset(session_id: &str, transcript_path: &str) -> Option<u64> {
+    fs::read_to_string(offset_path(session_id, transcript_path))
         .ok()
         .and_then(|s| s.trim().parse().ok())
 }
 
-fn save_offset(session_id: &str, offset: u64) {
-    let _ = fs::write(offset_path(session_id), offset.to_string());
+fn save_offset(session_id: &str, transcript_path: &str, offset: u64) {
+    let dest = offset_path(session_id, transcript_path);
+    let pid = process::id();
+    let payload = offset.to_string();
+    for attempt in 0..8u32 {
+        let tmp = dest.with_extension(format!("offset.{pid}.{attempt}.tmp"));
+        let Ok(mut f) = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        else {
+            continue;
+        };
+        let write_ok = f.write_all(payload.as_bytes()).is_ok();
+        drop(f); // Close handle before rename/remove (required on Windows).
+        if write_ok && fs::rename(&tmp, &dest).is_ok() {
+            return;
+        }
+        let _ = fs::remove_file(&tmp);
+        return;
+    }
 }
 
-enum ScanWindow {
-    SinceOffset(u64),
-    LatestTurn,
+/// Returns the byte length of the longest complete JSONL prefix in `buf`.
+///
+/// If `buf` ends with `\n`, all bytes are complete. Otherwise, if the trailing
+/// non-newline-terminated slice is whitespace or parses as valid JSON, all
+/// bytes are complete. If the trailing line is a partial flush, stops at the
+/// byte right after the last `\n` (or `0` when no complete line has arrived
+/// yet) so the next Stop hook re-reads the finished line instead of dropping
+/// it.
+fn complete_prefix_len(buf: &[u8]) -> usize {
+    if buf.is_empty() {
+        return 0;
+    }
+    if buf.last() == Some(&b'\n') {
+        return buf.len();
+    }
+    let after_last_nl = match buf.iter().rposition(|&b| b == b'\n') {
+        Some(pos) => pos + 1,
+        None => 0,
+    };
+    let tail = &buf[after_last_nl..];
+    if tail.iter().all(|b| b.is_ascii_whitespace())
+        || serde_json::from_slice::<Value>(tail).is_ok()
+    {
+        return buf.len();
+    }
+    after_last_nl
+}
+
+/// Reads unread transcript bytes starting from `saved_offset` when it lies
+/// strictly before EOF, or from byte 0 when no offset is saved or the file was
+/// truncated/replaced. Returns `None` when there are no new bytes or on error.
+fn read_unread_bytes(file: &mut fs::File, saved_offset: Option<u64>) -> Option<(u64, Vec<u8>)> {
+    let probe_size = file.seek(SeekFrom::End(0)).ok()?;
+    let start_offset = match saved_offset {
+        Some(offset) if offset == probe_size => return None,
+        Some(offset) if offset < probe_size => offset,
+        _ => 0,
+    };
+
+    file.seek(SeekFrom::Start(start_offset)).ok()?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).ok()?;
+
+    // Handle concurrent truncation between probe_size and read_to_end.
+    if buf.is_empty() && start_offset > 0 {
+        let actual_size = file.seek(SeekFrom::End(0)).ok()?;
+        if actual_size < start_offset {
+            file.seek(SeekFrom::Start(0)).ok()?;
+            file.read_to_end(&mut buf).ok()?;
+            return Some((0, buf));
+        }
+        return None;
+    }
+
+    Some((start_offset, buf))
 }
 
 fn main() {
@@ -116,54 +201,48 @@ fn main() {
         Err(_) => process::exit(0),
     };
 
-    let current_size = match file.seek(SeekFrom::End(0)) {
-        Ok(s) => s,
-        Err(_) => process::exit(0),
-    };
-
-    // Prevent infinite loops — if we already continued from a Stop hook, let it
-    // stop and mark the continuation report as scanned so the next turn (even
-    // an async wakeup without a new user message) does not re-flag it. Never
-    // block a canceled, errored, or limit-terminated agy turn either.
-    if skip_stop(&data, harness) {
-        if let Some(id) = sid {
-            save_offset(id, current_size);
+    // Prevent infinite loops — if we already continued from a Stop hook (or
+    // the user canceled), let it stop and advance the offset past the report
+    // or canceled draft so the next turn does not re-flag it. On transient
+    // error/limit stops, skip blocking without advancing so edits made before
+    // the error are still checked if the turn resumes.
+    match stop_action(&data, harness) {
+        StopAction::SkipWithoutAdvance => process::exit(0),
+        StopAction::SkipAndAdvance => {
+            if let Some(id) = sid {
+                let saved = read_offset(id, transcript_path);
+                if let Some((start, buf)) = read_unread_bytes(&mut file, saved) {
+                    let consumed = complete_prefix_len(&buf);
+                    if consumed > 0 {
+                        save_offset(id, transcript_path, start + consumed as u64);
+                    }
+                }
+            }
+            process::exit(0);
         }
-        process::exit(0);
+        StopAction::Scan => {}
     }
 
-    let window = match sid.and_then(read_offset) {
-        Some(offset) if offset == current_size => process::exit(0),
-        Some(offset) if offset < current_size => ScanWindow::SinceOffset(offset),
-        // First stop for this session, missing session ID, cleared temp dir,
-        // or truncated/replaced transcript: fall back to the latest turn boundary.
-        _ => ScanWindow::LatestTurn,
+    let saved_offset = sid.and_then(|id| read_offset(id, transcript_path));
+    let Some((start_offset, buf)) = read_unread_bytes(&mut file, saved_offset) else {
+        process::exit(0);
     };
 
-    let start_offset = match window {
-        ScanWindow::SinceOffset(offset) => offset,
-        ScanWindow::LatestTurn => 0,
-    };
-
-    if file.seek(SeekFrom::Start(start_offset)).is_err() {
+    let consumed = complete_prefix_len(&buf);
+    if consumed == 0 {
         process::exit(0);
     }
 
-    let mut transcript = String::new();
-    if file.read_to_string(&mut transcript).is_err() {
-        process::exit(0);
-    }
-
-    // Always advance the offset so we never re-scan the same content.
+    // Always advance the offset through the last complete line actually read
+    // so concurrent appends are picked up on the next stop and partial flushes
+    // are never dropped.
     if let Some(id) = sid {
-        save_offset(id, current_size);
+        save_offset(id, transcript_path, start_offset + consumed as u64);
     }
 
+    let transcript = String::from_utf8_lossy(&buf[..consumed]);
     let lines: Vec<&str> = transcript.lines().collect();
-    let turn_start = match window {
-        ScanWindow::SinceOffset(_) => 0,
-        ScanWindow::LatestTurn => find_turn_start(&lines),
-    };
+    let turn_start = find_turn_start(&lines);
 
     let mut findings: Vec<String> = Vec::new();
     let mut seen = HashSet::new();
@@ -240,22 +319,43 @@ impl Harness {
     }
 }
 
-/// True when this stop must not be blocked: the stop was already blocked once
-/// this turn, or (Antigravity) the loop ended for a reason other than a normal
-/// reply, such as `USER_CANCELED`, `ERROR`, or an invocation limit. Claude Code
-/// and Codex report `stop_hook_active`. Antigravity documents
-/// `continuationActive`, but agy 1.5 reports it as `false` during the
-/// continuation while `executionNum` (reset per user turn) counts the executor
-/// runs, so either signal counts.
-fn skip_stop(data: &Value, harness: Harness) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StopAction {
+    Scan,
+    /// Continuation stop or explicit user cancellation: skip scanning and
+    /// advance the offset past the report or canceled draft.
+    SkipAndAdvance,
+    /// Transient error or limit stop: skip blocking now, but leave the offset
+    /// unadvanced so edits made before the failure are still scanned on resume.
+    SkipWithoutAdvance,
+}
+
+/// Decides whether this stop should scan, skip while advancing the offset
+/// (continuations and `USER_CANCELED`), or skip without advancing (transient
+/// `ERROR` or limit terminations). Claude Code and Codex report
+/// `stop_hook_active`. Antigravity documents `continuationActive`, but agy 1.5
+/// reports it as `false` during the continuation while `executionNum` (reset
+/// per turn) counts the executor runs, so either signal counts.
+fn stop_action(data: &Value, harness: Harness) -> StopAction {
     match harness {
-        Harness::ClaudeOrCodex => data["stop_hook_active"].as_bool() == Some(true),
+        Harness::ClaudeOrCodex => {
+            if data["stop_hook_active"].as_bool() == Some(true) {
+                StopAction::SkipAndAdvance
+            } else {
+                StopAction::Scan
+            }
+        }
         Harness::Antigravity => {
-            data["continuationActive"].as_bool() == Some(true)
+            if data["continuationActive"].as_bool() == Some(true)
                 || data["executionNum"].as_u64().is_some_and(|n| n > 0)
-                || data["terminationReason"]
-                    .as_str()
-                    .is_some_and(|r| r != "NO_TOOL_CALL")
+            {
+                return StopAction::SkipAndAdvance;
+            }
+            match data["terminationReason"].as_str() {
+                None | Some("NO_TOOL_CALL") => StopAction::Scan,
+                Some("USER_CANCELED") => StopAction::SkipAndAdvance,
+                Some(_) => StopAction::SkipWithoutAdvance,
+            }
         }
     }
 }
@@ -287,8 +387,36 @@ fn block_response(harness: Harness, reason: String) -> Value {
 // Transcript parsing
 // ---------------------------------------------------------------------------
 
-/// Walk backwards to find the last real user message (string content, not
-/// tool_result array). Everything after it belongs to the current turn.
+/// True when `entry` is a real Claude Code user turn boundary (string content
+/// or non-empty attachment array without `tool_result` blocks), excluding
+/// synthetic meta, compaction-summary, and transcript-only records.
+fn is_claude_user_turn(entry: &Value) -> bool {
+    if entry["type"].as_str() != Some("user") {
+        return false;
+    }
+    if entry["isMeta"].as_bool() == Some(true)
+        || entry["isCompactSummary"].as_bool() == Some(true)
+        || entry["isVisibleInTranscriptOnly"].as_bool() == Some(true)
+    {
+        return false;
+    }
+    match &entry["message"]["content"] {
+        Value::String(_) => true,
+        Value::Array(arr) => {
+            !arr.is_empty()
+                && !arr
+                    .iter()
+                    .any(|b| b["type"].as_str() == Some("tool_result"))
+        }
+        _ => false,
+    }
+}
+
+/// Walk backwards to find the last real turn boundary (a Claude Code user turn
+/// with string or attachment content, an Antigravity `USER_INPUT` step, or a
+/// Codex `task_started`/user message). Everything from that index onward
+/// belongs to the current turn; returns `0` when no boundary appears in `lines`
+/// (e.g. an incremental slice from an async wakeup).
 fn find_turn_start(lines: &[&str]) -> usize {
     for i in (0..lines.len()).rev() {
         // Quick pre-filter before JSON parsing. Covers the Claude Code user turn
@@ -306,22 +434,8 @@ fn find_turn_start(lines: &[&str]) -> usize {
             Err(_) => continue,
         };
 
-        // Claude Code: real user message (string content, or non-empty array
-        // without tool_result blocks such as image/PDF attachments), skipping
-        // synthetic isMeta injections.
-        if entry["type"].as_str() == Some("user") && entry["isMeta"].as_bool() != Some(true) {
-            let content = &entry["message"]["content"];
-            if content.is_string() {
-                return i;
-            }
-            if let Some(arr) = content.as_array() {
-                let has_tool_result = arr
-                    .iter()
-                    .any(|b| b["type"].as_str() == Some("tool_result"));
-                if !arr.is_empty() && !has_tool_result {
-                    return i;
-                }
-            }
+        if is_claude_user_turn(&entry) {
+            return i;
         }
 
         // Antigravity: {"type":"USER_INPUT","content":"<USER_REQUEST>..."}
@@ -694,7 +808,7 @@ mod tests {
     fn antigravity_stop_payload_is_recognized() {
         let data: Value = serde_json::from_str(AGY_STOP).unwrap();
         assert_eq!(Harness::detect(&data), Harness::Antigravity);
-        assert!(!skip_stop(&data, Harness::Antigravity));
+        assert_eq!(stop_action(&data, Harness::Antigravity), StopAction::Scan);
         assert!(transcript_path(&data, Harness::Antigravity)
             .unwrap()
             .ends_with(r"\.system_generated\logs\transcript_full.jsonl"));
@@ -707,17 +821,36 @@ mod tests {
         // continuation; executionNum is what advances.
         let mut data: Value = serde_json::from_str(AGY_STOP).unwrap();
         data["executionNum"] = json!(1);
-        assert!(skip_stop(&data, Harness::Antigravity));
+        assert_eq!(
+            stop_action(&data, Harness::Antigravity),
+            StopAction::SkipAndAdvance
+        );
 
         let mut data: Value = serde_json::from_str(AGY_STOP).unwrap();
         data["continuationActive"] = json!(true);
-        assert!(skip_stop(&data, Harness::Antigravity));
+        assert_eq!(
+            stop_action(&data, Harness::Antigravity),
+            StopAction::SkipAndAdvance
+        );
 
-        // Only a normal reply may be blocked, never a cancel, error, or limit.
-        for reason in ["USER_CANCELED", "ERROR", "MAX_TOKEN_BUDGET_EXCEEDED"] {
+        // Explicit cancellation advances past the canceled draft.
+        let mut data: Value = serde_json::from_str(AGY_STOP).unwrap();
+        data["terminationReason"] = json!("USER_CANCELED");
+        assert_eq!(
+            stop_action(&data, Harness::Antigravity),
+            StopAction::SkipAndAdvance
+        );
+
+        // Transient error and limit stops skip blocking without advancing so
+        // edits made before the failure are still scanned if the turn resumes.
+        for reason in ["ERROR", "MAX_TOKEN_BUDGET_EXCEEDED"] {
             let mut data: Value = serde_json::from_str(AGY_STOP).unwrap();
             data["terminationReason"] = json!(reason);
-            assert!(skip_stop(&data, Harness::Antigravity), "{reason}");
+            assert_eq!(
+                stop_action(&data, Harness::Antigravity),
+                StopAction::SkipWithoutAdvance,
+                "{reason}"
+            );
         }
     }
 
@@ -725,7 +858,10 @@ mod tests {
     fn claude_payload_keeps_snake_case_contract() {
         let data = json!({"transcript_path": "/t.jsonl", "stop_hook_active": true});
         assert_eq!(Harness::detect(&data), Harness::ClaudeOrCodex);
-        assert!(skip_stop(&data, Harness::ClaudeOrCodex));
+        assert_eq!(
+            stop_action(&data, Harness::ClaudeOrCodex),
+            StopAction::SkipAndAdvance
+        );
         assert_eq!(transcript_path(&data, Harness::ClaudeOrCodex), Some("/t.jsonl"));
         assert_eq!(block_response(Harness::ClaudeOrCodex, "r".into())["decision"], "block");
     }
@@ -1110,24 +1246,45 @@ mod tests {
     }
 
     #[test]
-    fn finds_claude_attachment_user_message_and_skips_is_meta() {
+    fn finds_claude_attachment_user_message_and_skips_synthetic_entries() {
         let lines = vec![
             r#"{"type":"user","message":{"role":"user","content":"First task"}}"#,
             r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Used a placeholder."}]}}"#,
             r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"See screenshot"},{"type":"image","source":{"type":"base64"}}]}}"#,
             r#"{"type":"user","isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: ..."}]}}"#,
+            r#"{"type":"user","isCompactSummary":true,"message":{"role":"user","content":[{"type":"text","text":"Summary..."}]}}"#,
+            r#"{"type":"user","isVisibleInTranscriptOnly":true,"message":{"role":"user","content":[{"type":"text","text":"Note..."}]}}"#,
             r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}"#,
         ];
         assert_eq!(find_turn_start(&lines), 2);
     }
 
     #[test]
-    fn sanitizes_session_id_for_offset_path() {
-        assert_eq!(sanitize_session_id("abc-123_def.4"), "abc-123_def.4");
-        assert_eq!(sanitize_session_id("../evil/path\\x"), ".._evil_path_x");
-        assert_eq!(
-            offset_path("../evil/path").file_name().unwrap(),
-            "mediocrity-detector-.._evil_path.offset"
-        );
+    fn offset_path_is_fixed_length_and_bound_to_session_and_transcript() {
+        let long_id = "x".repeat(400);
+        let p1 = offset_path(&long_id, "/tmp/a.jsonl");
+        let p2 = offset_path(&long_id, "/tmp/b.jsonl");
+        let p3 = offset_path("../evil/path\\x", "/tmp/a.jsonl");
+        assert_ne!(p1, p2);
+        assert_ne!(p1, p3);
+        let name = p1.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("mediocrity-detector-"));
+        assert!(name.ends_with(".offset"));
+        assert_eq!(name.len(), "mediocrity-detector-".len() + 32 + ".offset".len());
+    }
+
+    #[test]
+    fn complete_prefix_len_handles_partial_flushes_and_final_json_lines() {
+        let two_lines = b"{\"a\":1}\n{\"b\":2}\n";
+        assert_eq!(complete_prefix_len(two_lines), two_lines.len());
+
+        let no_trailing_nl = b"{\"a\":1}\n{\"b\":2}";
+        assert_eq!(complete_prefix_len(no_trailing_nl), no_trailing_nl.len());
+
+        let partial_second = b"{\"a\":1}\n{\"b\":";
+        assert_eq!(complete_prefix_len(partial_second), 8);
+
+        let partial_first = b"{\"a\":";
+        assert_eq!(complete_prefix_len(partial_first), 0);
     }
 }
