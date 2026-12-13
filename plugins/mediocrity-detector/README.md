@@ -22,10 +22,12 @@ Antigravity CLI loads the native `.antigravity-plugin/` manifest and the root `h
 
 ## Operations and data
 
-The local Stop hook reads the transcript or rollout log supplied by Claude Code, Codex, or Antigravity CLI.
-It scans the current turn's assistant text and supported file-edit content for a fixed
-set of shortcut phrases and code markers. A match is returned to the host as a
-stop-blocking reason.
+The local Stop hook reads newly appended content from the transcript or rollout log
+supplied by Claude Code, Codex, or Antigravity CLI, tracking a per-session numeric
+byte offset in the operating system's temporary directory (falling back to the latest
+turn boundary when no offset is saved). It scans assistant text and supported file-edit
+content for a fixed set of shortcut phrases and code markers. A match is returned to
+the host as a stop-blocking reason.
 
 In OpenCode, the plugin reads session messages through OpenCode's provided client,
 creates a temporary local transcript for the same scanner, removes that temporary
