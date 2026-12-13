@@ -1,12 +1,17 @@
 //! Stop hook that detects hedging language suggesting shortcuts or deferred work.
 //!
-//! Strategy: trust but verify. Scans the current turn's assistant messages for
-//! patterns indicating corners were cut, then blocks the stop and asks Claude to
+//! Strategy: trust but verify. Scans newly appended transcript content since the
+//! last check (via a per-session byte-offset file, falling back to the latest
+//! turn boundary on first run or when no session ID is present) for patterns
+//! indicating corners were cut, then blocks the stop and asks the agent to
 //! explicitly report each assumption so the user can make a judgement call.
 
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::io::{self, Read};
+use std::env;
+use std::fs;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::PathBuf;
 use std::process;
 
 /// Hedging phrases matched case-insensitively.
@@ -50,6 +55,43 @@ const CODE_MARKERS: &[&str] = &["TODO", "FIXME", "HACK", "XXX"];
 /// "temporary". Matched case-insensitively.
 const EXCEPTIONS: &[&str] = &["TemporaryDirectory"];
 
+fn sanitize_session_id(session_id: &str) -> String {
+    session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn offset_path(session_id: &str) -> PathBuf {
+    let mut p = env::temp_dir();
+    p.push(format!(
+        "mediocrity-detector-{}.offset",
+        sanitize_session_id(session_id)
+    ));
+    p
+}
+
+fn read_offset(session_id: &str) -> Option<u64> {
+    fs::read_to_string(offset_path(session_id))
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+}
+
+fn save_offset(session_id: &str, offset: u64) {
+    let _ = fs::write(offset_path(session_id), offset.to_string());
+}
+
+enum ScanWindow {
+    SinceOffset(u64),
+    LatestTurn,
+}
+
 fn main() {
     let mut input = String::new();
     if io::stdin().read_to_string(&mut input).is_err() {
@@ -62,25 +104,66 @@ fn main() {
     };
 
     let harness = Harness::detect(&data);
-
-    // Prevent infinite loops — if we already continued from a Stop hook, let it
-    // stop. Never block a canceled, errored, or limit-terminated agy turn.
-    if skip_stop(&data, harness) {
-        process::exit(0);
-    }
+    let sid = session_id(&data, harness);
 
     let transcript_path = match transcript_path(&data, harness) {
         Some(p) => p,
         None => process::exit(0),
     };
 
-    let transcript = match std::fs::read_to_string(transcript_path) {
-        Ok(t) => t,
+    let mut file = match fs::File::open(transcript_path) {
+        Ok(f) => f,
         Err(_) => process::exit(0),
     };
 
+    let current_size = match file.seek(SeekFrom::End(0)) {
+        Ok(s) => s,
+        Err(_) => process::exit(0),
+    };
+
+    // Prevent infinite loops — if we already continued from a Stop hook, let it
+    // stop and mark the continuation report as scanned so the next turn (even
+    // an async wakeup without a new user message) does not re-flag it. Never
+    // block a canceled, errored, or limit-terminated agy turn either.
+    if skip_stop(&data, harness) {
+        if let Some(id) = sid {
+            save_offset(id, current_size);
+        }
+        process::exit(0);
+    }
+
+    let window = match sid.and_then(read_offset) {
+        Some(offset) if offset == current_size => process::exit(0),
+        Some(offset) if offset < current_size => ScanWindow::SinceOffset(offset),
+        // First stop for this session, missing session ID, cleared temp dir,
+        // or truncated/replaced transcript: fall back to the latest turn boundary.
+        _ => ScanWindow::LatestTurn,
+    };
+
+    let start_offset = match window {
+        ScanWindow::SinceOffset(offset) => offset,
+        ScanWindow::LatestTurn => 0,
+    };
+
+    if file.seek(SeekFrom::Start(start_offset)).is_err() {
+        process::exit(0);
+    }
+
+    let mut transcript = String::new();
+    if file.read_to_string(&mut transcript).is_err() {
+        process::exit(0);
+    }
+
+    // Always advance the offset so we never re-scan the same content.
+    if let Some(id) = sid {
+        save_offset(id, current_size);
+    }
+
     let lines: Vec<&str> = transcript.lines().collect();
-    let turn_start = find_turn_start(&lines);
+    let turn_start = match window {
+        ScanWindow::SinceOffset(_) => 0,
+        ScanWindow::LatestTurn => find_turn_start(&lines),
+    };
 
     let mut findings: Vec<String> = Vec::new();
     let mut seen = HashSet::new();
@@ -126,10 +209,10 @@ fn main() {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Harness {
     /// Claude Code and Codex: snake_case payloads (`stop_hook_active`,
-    /// `transcript_path`).
+    /// `session_id`, `transcript_path`).
     ClaudeOrCodex,
     /// Antigravity CLI (`agy`): camelCase payloads (`hookEventName`,
-    /// `transcriptPath`).
+    /// `conversationId`, `transcriptPath`).
     Antigravity,
 }
 
@@ -139,6 +222,20 @@ impl Harness {
             Harness::Antigravity
         } else {
             Harness::ClaudeOrCodex
+        }
+    }
+
+    fn session_key(self) -> &'static str {
+        match self {
+            Harness::ClaudeOrCodex => "session_id",
+            Harness::Antigravity => "conversationId",
+        }
+    }
+
+    fn transcript_key(self) -> &'static str {
+        match self {
+            Harness::ClaudeOrCodex => "transcript_path",
+            Harness::Antigravity => "transcriptPath",
         }
     }
 }
@@ -163,12 +260,16 @@ fn skip_stop(data: &Value, harness: Harness) -> bool {
     }
 }
 
+fn session_id(data: &Value, harness: Harness) -> Option<&str> {
+    data[harness.session_key()]
+        .as_str()
+        .filter(|s| !s.is_empty())
+}
+
 fn transcript_path(data: &Value, harness: Harness) -> Option<&str> {
-    let key = match harness {
-        Harness::ClaudeOrCodex => "transcript_path",
-        Harness::Antigravity => "transcriptPath",
-    };
-    data[key].as_str().filter(|p| !p.is_empty())
+    data[harness.transcript_key()]
+        .as_str()
+        .filter(|p| !p.is_empty())
 }
 
 /// Claude Code and Codex block a stop with `decision:"block"`; Antigravity
@@ -205,9 +306,22 @@ fn find_turn_start(lines: &[&str]) -> usize {
             Err(_) => continue,
         };
 
-        // Claude Code: {"type":"user","message":{"content":"<string>"}}
-        if entry["type"].as_str() == Some("user") && entry["message"]["content"].is_string() {
-            return i;
+        // Claude Code: real user message (string content, or non-empty array
+        // without tool_result blocks such as image/PDF attachments), skipping
+        // synthetic isMeta injections.
+        if entry["type"].as_str() == Some("user") && entry["isMeta"].as_bool() != Some(true) {
+            let content = &entry["message"]["content"];
+            if content.is_string() {
+                return i;
+            }
+            if let Some(arr) = content.as_array() {
+                let has_tool_result = arr
+                    .iter()
+                    .any(|b| b["type"].as_str() == Some("tool_result"));
+                if !arr.is_empty() && !has_tool_result {
+                    return i;
+                }
+            }
         }
 
         // Antigravity: {"type":"USER_INPUT","content":"<USER_REQUEST>..."}
@@ -993,5 +1107,27 @@ mod tests {
             r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Working."}]}}"#,
         ];
         assert_eq!(find_turn_start(&lines), 2);
+    }
+
+    #[test]
+    fn finds_claude_attachment_user_message_and_skips_is_meta() {
+        let lines = vec![
+            r#"{"type":"user","message":{"role":"user","content":"First task"}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Used a placeholder."}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"See screenshot"},{"type":"image","source":{"type":"base64"}}]}}"#,
+            r#"{"type":"user","isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: ..."}]}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}"#,
+        ];
+        assert_eq!(find_turn_start(&lines), 2);
+    }
+
+    #[test]
+    fn sanitizes_session_id_for_offset_path() {
+        assert_eq!(sanitize_session_id("abc-123_def.4"), "abc-123_def.4");
+        assert_eq!(sanitize_session_id("../evil/path\\x"), ".._evil_path_x");
+        assert_eq!(
+            offset_path("../evil/path").file_name().unwrap(),
+            "mediocrity-detector-.._evil_path.offset"
+        );
     }
 }
