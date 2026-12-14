@@ -85,10 +85,12 @@ Understand the project and the area the user wants to change.
 
 ## Phase 2A: Startup Mode ... YC Product Diagnostic
 
-Read [./references/startup-mode.md](./references/startup-mode.md) before asking your first
-diagnostic question. It defines the Startup mode operating principles, response posture,
-anti-sycophancy rules, pushback patterns, and the six forcing questions (Q1-Q6) with stage
-routing, intrapreneurship reframing, smart-skip, and the escape hatch.
+Read [./references/startup-mode.md](./references/startup-mode.md) (relative to this skill's
+directory, next to `SKILL.md`) whenever Startup mode is selected, before asking your first
+diagnostic question or proceeding to Phase 3. It defines the Startup mode operating
+principles, response posture, anti-sycophancy rules, pushback patterns, and the six forcing
+questions (Q1-Q6) with stage routing, intrapreneurship reframing, smart-skip, and the escape
+hatch.
 
 Ask the routed questions **ONE AT A TIME** via AskUserQuestion, stopping after each one.
 
@@ -141,7 +143,8 @@ Phase 2 but still run Phase 3 and Phase 4.
 
 **If the vibe shifts** ... the user starts in builder mode but mentions customers,
 revenue, fundraising -> upgrade to Startup mode: read
-[./references/startup-mode.md](./references/startup-mode.md) and switch to Phase 2A.
+[./references/startup-mode.md](./references/startup-mode.md) (relative to this skill's
+directory, next to `SKILL.md`) and switch to Phase 2A.
 "Okay, now we're talking... let me ask some harder questions."
 
 ---
@@ -445,10 +448,11 @@ demonstrated that."
 
 ### Beat 2: Founder Resources
 
-Read [./references/founder-resources.md](./references/founder-resources.md) and share 2-3
-resources matched to what actually came up in the session, mixing categories (never 3 of the
-same type). Present each with title, duration or "essay", a 1-2 sentence blurb tailored to
-their situation, and the URL, then offer to open any of them in their browser.
+Read [./references/founder-resources.md](./references/founder-resources.md) (relative to
+this skill's directory, next to `SKILL.md`) and share 2-3 resources matched to what actually
+came up in the session, mixing categories (never 3 of the same type). Present each with title,
+duration or "essay", a 1-2 sentence blurb tailored to their situation, and the URL, then
+offer to open any of them in their browser.
 
 ### Beat 3: Next Steps
 
@@ -463,5 +467,8 @@ Suggest the logical next skill:
 - **Never start implementation.** Design docs only.
 - **Questions ONE AT A TIME.**
 - **The assignment is mandatory.** Every session ends with a concrete real-world action.
-- **If user provides a fully formed plan:** skip Phase 2 but still run Phase 3 (Premise
-  Challenge) and Phase 4 (Alternatives).
+- **If user provides a fully formed plan:** skip Phase 2's questions but still run Phase 3
+  (Premise Challenge) and Phase 4 (Alternatives). In Startup mode, still read
+  [./references/startup-mode.md](./references/startup-mode.md) (relative to this skill's
+  directory, next to `SKILL.md`) so its operating principles, response posture,
+  anti-sycophancy rules, and pushback patterns govern Phases 3-5.
