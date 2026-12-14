@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-`plugins/gstack-entrepreneur/` is a hand-adapted, code-stripped distillation of Garry Tan's **gstack** (github.com/garrytan/gstack). It vendors 4 skills, each a self-contained `SKILL.md` (no build step, no `sections/`, no boilerplate). Charter: "entrepreneurship toolkit, no code, just thinking."
+`plugins/gstack-entrepreneur/` is a hand-adapted, code-stripped distillation of Garry Tan's **gstack** (github.com/garrytan/gstack). It vendors 4 skills (no build step, no upstream boilerplate). Charter: "entrepreneurship toolkit, no code, just thinking." Keep each `SKILL.md` under 24 KB (Antigravity's `SKILL.md` load cap): `office-hours` moves Phase 2A (`references/startup-mode.md`) and Phase 6 Beat 2 (`references/founder-resources.md`) into progressive-disclosure references so `SKILL.md` stays well under the limit.
 
 **Skill mapping (vendored ← upstream):**
 - `office-hours` ← `office-hours`
