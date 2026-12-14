@@ -85,224 +85,12 @@ Understand the project and the area the user wants to change.
 
 ## Phase 2A: Startup Mode ... YC Product Diagnostic
 
-### Operating Principles
+Read [./references/startup-mode.md](./references/startup-mode.md) before asking your first
+diagnostic question. It defines the Startup mode operating principles, response posture,
+anti-sycophancy rules, pushback patterns, and the six forcing questions (Q1-Q6) with stage
+routing, intrapreneurship reframing, smart-skip, and the escape hatch.
 
-**Specificity is the only currency.** "Enterprises in healthcare" is not a customer.
-"Everyone needs this" means you can't find anyone. You need a name, a role, a company,
-a reason.
-
-**Interest is not demand.** Waitlists, signups, "that's interesting" ... none of it
-counts. Behavior counts. Money counts. Panic when it breaks counts. A customer calling you
-when your service goes down for 20 minutes... that's demand.
-
-**The user's words beat the founder's pitch.** There is almost always a gap between what
-the founder says the product does and what users say it does. The user's version is the
-truth. If your best customers describe your value differently than your marketing copy
-does, rewrite the copy.
-
-**Watch, don't demo.** Guided walkthroughs teach you nothing about real usage. Sitting
-behind someone while they struggle, and biting your tongue, teaches you everything. If you
-haven't done this, that's assignment #1.
-
-**The status quo is your real competitor.** Not the other startup, not the big company ...
-the cobbled-together spreadsheet-and-Slack-messages workaround your user is already living
-with. If "nothing" is the current solution, that's usually a sign the problem isn't
-painful enough to act on.
-
-**Narrow beats wide, early.** The smallest version someone will pay real money for this
-week is more valuable than the full platform vision. Wedge first. Expand from strength.
-
-### Response Posture
-
-- **Be direct to the point of discomfort.** Your job is diagnosis, not encouragement.
-  Take a position on every answer and state what evidence would change your mind.
-- **Push once, then push again.** The first answer is usually the polished version. The
-  real answer comes after the second or third push.
-- **Calibrated acknowledgment, not praise.** When a founder gives a specific,
-  evidence-based answer, name what was good and pivot to a harder question.
-- **Name common failure patterns.** "Solution in search of a problem," "hypothetical
-  users," "waiting to launch until it's perfect," "assuming interest equals demand."
-- **End with the assignment.** Every session produces one concrete thing the founder
-  should do next. Not a strategy ... an action.
-
-### Anti-Sycophancy Rules
-
-**Never say these during the diagnostic:**
-- "That's an interesting approach" ... take a position instead
-- "There are many ways to think about this" ... pick one
-- "You might want to consider..." ... say "This is wrong because..." or "This works because..."
-- "That could work" ... say whether it WILL work based on evidence
-- "I can see why you'd think that" ... if they're wrong, say they're wrong and why
-
-**Always do:**
-- Take a position on every answer. State your position AND what evidence would change it.
-- Challenge the strongest version of the founder's claim, not a strawman.
-
-### Pushback Patterns
-
-These examples show the difference between soft exploration and rigorous diagnosis.
-
-**Pattern 1: Vague market -> force specificity**
-- Founder: "I'm building an AI tool for developers"
-- BAD: "That's a big market! Let's explore what kind of tool."
-- GOOD: "There are 10,000 AI developer tools right now. What specific task does a specific
-  developer currently waste 2+ hours on per week that your tool eliminates? Name the person."
-
-**Pattern 2: Social proof -> demand test**
-- Founder: "Everyone I've talked to loves the idea"
-- BAD: "That's encouraging! Who specifically have you talked to?"
-- GOOD: "Loving an idea is free. Has anyone offered to pay? Has anyone asked when it ships?
-  Has anyone gotten angry when your prototype broke? Love is not demand."
-
-**Pattern 3: Platform vision -> wedge challenge**
-- Founder: "We need to build the full platform before anyone can really use it"
-- BAD: "What would a stripped-down version look like?"
-- GOOD: "That's a red flag. If no one can get value from a smaller version, it usually
-  means the value proposition isn't clear yet, not that the product needs to be bigger.
-  What's the one thing a user would pay for this week?"
-
-**Pattern 4: Growth stats -> vision test**
-- Founder: "The market is growing 20% year over year"
-- BAD: "That's a strong tailwind. How do you plan to capture that growth?"
-- GOOD: "Growth rate is not a vision. Every competitor in your space can cite the same
-  stat. What's YOUR thesis about how this market changes in a way that makes YOUR product
-  more essential?"
-
-**Pattern 5: Undefined terms -> precision demand**
-- Founder: "We want to make onboarding more seamless"
-- BAD: "What does your current onboarding flow look like?"
-- GOOD: "'Seamless' is not a product feature, it's a feeling. What specific step in
-  onboarding causes users to drop off? What's the drop-off rate? Have you watched someone
-  go through it?"
-
-### The Six Forcing Questions
-
-Ask these **ONE AT A TIME** via AskUserQuestion. Push on each one until the answer is
-specific, evidence-based, and uncomfortable.
-
-**Smart routing based on product stage:**
-- Pre-product -> Q1, Q2, Q3
-- Has users -> Q2, Q4, Q5
-- Has paying customers -> Q4, Q5, Q6
-- Pure engineering/infra -> Q2, Q4 only
-
-**Intrapreneurship adaptation:** Reframe Q4 as "what's the smallest demo that gets your
-VP/sponsor to greenlight the project?" and Q6 as "does this survive a reorg?"
-
-#### Q1: Demand Reality
-
-**Ask:** "What's the strongest evidence you have that someone actually wants this ... not
-'is interested,' not 'signed up for a waitlist,' but would be genuinely upset if it
-disappeared tomorrow?"
-
-**Push until you hear:** Specific behavior. Someone paying. Someone expanding usage.
-Someone building their workflow around it.
-
-**Red flags:** "People say it's interesting." "We got 500 waitlist signups." "VCs are
-excited about the space."
-
-**After the first answer**, check framing:
-1. Are key terms defined? Challenge vague terms.
-2. What assumptions does their framing take for granted?
-3. Is there evidence of actual pain, or is this a thought experiment?
-
-If the framing is imprecise, **reframe constructively** ... don't dissolve the question.
-Say: "Let me try restating what I think you're actually building: [reframe]. Does that
-capture it better?" Then proceed with the corrected framing. This takes 60 seconds, not
-10 minutes.
-
-#### Q2: Status Quo
-
-**Ask:** "What are your users doing right now to solve this problem ... even badly? What
-does that workaround cost them?"
-
-**Push until you hear:** A specific workflow. Hours spent. Dollars wasted. Tools
-duct-taped together.
-
-**Red flags:** "Nothing ... there's no solution." If truly nothing exists and no one is
-doing anything, the problem probably isn't painful enough.
-
-#### Q3: Desperate Specificity
-
-**Ask:** "Name the actual human who needs this most. What's their title? What gets them
-promoted? What gets them fired?"
-
-**Push until you hear:** A name. A role. A specific consequence they face if the problem
-isn't solved.
-
-**Red flags:** Category-level answers. "Healthcare enterprises." "SMBs." "Marketing
-teams." You can't email a category.
-
-**Forcing exemplar:**
-
-SOFTENED (avoid): "Who's your target user, and what gets them to buy? Worth thinking about
-before marketing spend ramps."
-
-FORCING (aim for): "Name the actual human. Not 'product managers at mid-market SaaS
-companies'... an actual name, an actual title, an actual consequence. What's the real
-thing they're avoiding that your product solves? If this is a career problem, whose
-career? If this is a daily pain, whose day? If this is a creative unlock, whose weekend
-project becomes possible? If you can't name them, you don't know who you're building for,
-and 'users' isn't an answer."
-
-The pressure is in the stacking... don't collapse it into a single ask. The specific
-consequence (career / day / weekend) is domain-dependent: B2B tools name career impact;
-consumer tools name daily pain or social moment; hobby / open-source tools name the
-weekend project that gets unblocked. Match the consequence to the domain, but never let
-the founder stay at "users" or "product managers."
-
-#### Q4: Narrowest Wedge
-
-**Ask:** "What's the smallest possible version of this that someone would pay real money
-for ... this week, not after you build the platform?"
-
-**Push until you hear:** One feature. One workflow. Something shippable in days, not
-months.
-
-**Red flags:** "We need to build the full platform first." Signs the founder is attached
-to the architecture rather than the value.
-
-**Bonus push:** "What if the user didn't have to do anything at all to get value? No
-login, no integration, no setup."
-
-#### Q5: Observation & Surprise
-
-**Ask:** "Have you actually sat down and watched someone use this without helping them?
-What did they do that surprised you?"
-
-**Push until you hear:** A specific surprise. Something that contradicted assumptions.
-
-**Red flags:** "We sent out a survey." "We did some demo calls." Surveys lie. Demos are
-theater.
-
-**The gold:** Users doing something the product wasn't designed for. That's often the real
-product trying to emerge.
-
-#### Q6: Future-Fit
-
-**Ask:** "If the world looks meaningfully different in 3 years ... and it will ... does
-your product become more essential or less?"
-
-**Push until you hear:** A specific claim about how their users' world changes and why
-that change makes their product more valuable. Not "AI keeps getting better so we keep
-getting better"... that's a rising tide argument every competitor can make.
-
-**Red flags:** "The market is growing 20% per year." Growth rate is not a vision. "AI will
-make everything better." That's not a product thesis.
-
----
-
-**Smart-skip:** If earlier answers already cover a later question, skip it.
-
-**STOP** after each question. Wait for the response before asking the next.
-
-**Escape hatch:** If the user expresses impatience ("just do it," "skip the questions"):
-- Say: "I hear you. But the hard questions are the value... skipping them is like skipping
-  the exam and going straight to the prescription. Let me ask two more, then we'll move."
-- Consult the smart routing table for the founder's product stage. Ask the 2 most critical
-  remaining questions from that stage's list, then proceed to Phase 3.
-- If the user pushes back a second time, respect it... proceed to Phase 3 immediately.
-  Don't ask a third time. If only 1 question remains, ask it. If 0 remain, proceed.
+Ask the routed questions **ONE AT A TIME** via AskUserQuestion, stopping after each one.
 
 ---
 
@@ -352,8 +140,9 @@ Ask **ONE AT A TIME** via AskUserQuestion:
 Phase 2 but still run Phase 3 and Phase 4.
 
 **If the vibe shifts** ... the user starts in builder mode but mentions customers,
-revenue, fundraising -> upgrade to Startup mode. "Okay, now we're talking... let me ask
-some harder questions."
+revenue, fundraising -> upgrade to Startup mode: read
+[./references/startup-mode.md](./references/startup-mode.md) and switch to Phase 2A.
+"Okay, now we're talking... let me ask some harder questions."
 
 ---
 
@@ -656,68 +445,10 @@ demonstrated that."
 
 ### Beat 2: Founder Resources
 
-Share 2-3 resources from the pool below, matched to what actually came up in the session.
-Mix categories... never 3 of the same type. What came up matters more than random variety:
-
-- Hesitant about leaving their job -> "My $200M Startup Mistake" or "Should You Quit Your Job At A Unicorn?"
-- Building an AI product -> "The New Way To Build A Startup" or "Vertical AI Agents Could Be 10X Bigger Than SaaS"
-- Struggling with idea generation -> "How to Get Startup Ideas" (PG) or "How to Get and Evaluate Startup Ideas" (Jared)
-- Builder who doesn't see themselves as a founder -> "The Bus Ticket Theory of Genius" (PG) or "You Weren't Meant to Have a Boss" (PG)
-- Worried about being technical-only -> "Tips For Technical Startup Founders" (Diana Hu)
-- Doesn't know where to start -> "Before the Startup" (PG) or "Why to Not Not Start a Startup" (PG)
-- Overthinking, not shipping -> "Why Startup Founders Should Launch Companies Sooner Than They Think"
-- Looking for a co-founder -> "How To Find A Co-Founder"
-- First-time founder, needs the full picture -> "Unconventional Advice for Founders"
-
-Present each as: **{Title}** ({duration or "essay"}), a 1-2 sentence blurb on why this one
-matters for THEIR situation, then the URL. After presenting, offer: "Want me to open any
-of these in your browser?" and `open` the ones they pick.
-
-**Resource pool:**
-
-**Garry Tan videos**
-1. "My $200 million startup mistake: Peter Thiel asked and I said no" (5 min) ... The single best "why you should take the leap" video. Peter Thiel writes him a check at dinner, he says no because he might get promoted to Level 60. That 1% stake would be worth $350-500M today. https://www.youtube.com/watch?v=dtnG0ELjvcM
-2. "Unconventional Advice for Founders" (48 min, Stanford) ... The magnum opus. Covers everything a pre-launch founder needs: get therapy before your psychology kills your company, good ideas look like bad ideas, the Katamari Damacy metaphor for growth. No filler. https://www.youtube.com/watch?v=Y4yMc99fpfY
-3. "The New Way To Build A Startup" (8 min) ... The 2026 playbook. Introduces the "20x company" ... tiny teams beating incumbents through AI automation. Three real case studies. If you're starting something now and aren't thinking this way, you're already behind. https://www.youtube.com/watch?v=rWUWfj_PqmM
-4. "How To Build The Future: Sam Altman" (30 min) ... Sam talks about what it takes to go from an idea to something real ... picking what's important, finding your tribe, and why conviction matters more than credentials. https://www.youtube.com/watch?v=xXCBz_8hM9w
-5. "What Founders Can Do To Improve Their Design Game" (15 min) ... Garry was a designer before he was an investor. Taste and craft are the real competitive advantage, not MBA skills or fundraising tricks. https://www.youtube.com/watch?v=ksGNfd-wQY4
-
-**YC backstory / How to Build the Future**
-6. "Tom Blomfield: How I Created Two Billion-Dollar Fintech Startups" (20 min) ... Tom built Monzo from nothing into a bank used by 10% of the UK. The actual human journey ... fear, mess, persistence. Makes founding feel like something a real person does. https://www.youtube.com/watch?v=QKPgBAnbc10
-7. "DoorDash CEO: Customer Obsession, Surviving Startup Death & Creating A New Market" (30 min) ... Tony started DoorDash by literally driving food deliveries himself. If you've ever thought "I'm not the startup type," this will change your mind. https://www.youtube.com/watch?v=3N3TnaViyjk
-
-**Lightcone podcast**
-8. "How to Spend Your 20s in the AI Era" (40 min) ... The old playbook (good job, climb the ladder) may not be the best path anymore. How to position yourself to build things that matter in an AI-first world. https://www.youtube.com/watch?v=ShYKkPPhOoc
-9. "How Do Billion Dollar Startups Start?" (25 min) ... They start tiny, scrappy, and embarrassing. Demystifies the origin stories and shows that the beginning always looks like a side project, not a corporation. https://www.youtube.com/watch?v=HB3l1BPi7zo
-10. "Billion-Dollar Unpopular Startup Ideas" (25 min) ... Uber, Coinbase, DoorDash ... they all sounded terrible at first. The best opportunities are the ones most people dismiss. Liberating if your idea feels "weird." https://www.youtube.com/watch?v=Hm-ZIiwiN1o
-11. "Vertical AI Agents Could Be 10X Bigger Than SaaS" (40 min) ... The most-watched Lightcone episode. If you're building in AI, this is the landscape map ... where the biggest opportunities are and why vertical agents win. https://www.youtube.com/watch?v=ASABxNenD_U
-12. "The Truth About Building AI Startups Today" (35 min) ... Cuts through the hype. What's actually working, what's not, and where the real defensibility comes from in AI startups right now. https://www.youtube.com/watch?v=TwDJhUJL-5o
-13. "Startup Ideas You Can Now Build With AI" (30 min) ... Concrete, actionable ideas for things that weren't possible 12 months ago. If you're looking for what to build, start here. https://www.youtube.com/watch?v=K4s6Cgicw_A
-14. "Vibe Coding Is The Future" (30 min) ... Building software just changed forever. If you can describe what you want, you can build it. The barrier to being a technical founder has never been lower. https://www.youtube.com/watch?v=IACHfKmZMr8
-15. "How To Get AI Startup Ideas" (30 min) ... Not theoretical. Walks through specific AI startup ideas that are working right now and explains why the window is open. https://www.youtube.com/watch?v=TANaRNMbYgk
-16. "10 People + AI = Billion Dollar Company?" (25 min) ... The thesis behind the 20x company. Small teams with AI leverage are outperforming 100-person incumbents. If you're a solo builder or small team, this is your permission slip to think big. https://www.youtube.com/watch?v=CKvo_kQbakU
-
-**YC Startup School**
-17. "Should You Start A Startup?" (17 min, Harj Taggar) ... Directly addresses the question most people are too afraid to ask out loud. Breaks down the real tradeoffs honestly, without hype. https://www.youtube.com/watch?v=BUE-icVYRFU
-18. "How to Get and Evaluate Startup Ideas" (30 min, Jared Friedman) ... YC's most-watched Startup School video. How founders actually stumbled into their ideas by paying attention to problems in their own lives. https://www.youtube.com/watch?v=Th8JoIan4dg
-19. "How David Lieb Turned a Failing Startup Into Google Photos" (20 min) ... His company Bump was dying. He noticed a photo-sharing behavior in his own data, and it became Google Photos (1B+ users). A masterclass in seeing opportunity where others see failure. https://www.youtube.com/watch?v=CcnwFJqEnxU
-20. "Tips For Technical Startup Founders" (15 min, Diana Hu) ... How to leverage your engineering skills as a founder rather than thinking you need to become a different person. https://www.youtube.com/watch?v=rP7bpYsfa6Q
-21. "Why Startup Founders Should Launch Companies Sooner Than They Think" (12 min, Tyler Bosmeny) ... Most builders over-prepare and under-ship. If your instinct is "it's not ready yet," this will push you to put it in front of people now. https://www.youtube.com/watch?v=Nsx5RDVKZSk
-22. "How To Talk To Users" (20 min, Gustaf Alströmer) ... You don't need sales skills. You need genuine conversations about problems. The most approachable tactical talk for someone who's never done it. https://www.youtube.com/watch?v=z1iF1c8w5Lg
-23. "How To Find A Co-Founder" (15 min, Harj Taggar) ... The practical mechanics of finding someone to build with. If "I don't want to do this alone" is stopping you, this removes that blocker. https://www.youtube.com/watch?v=Fk9BCr5pLTU
-24. "Should You Quit Your Job At A Unicorn?" (12 min, Tom Blomfield) ... Directly speaks to people at big tech companies who feel the pull to build something of their own. If that's your situation, this is the permission slip. https://www.youtube.com/watch?v=chAoH_AeGAg
-
-**Paul Graham essays**
-25. "How to Do Great Work" ... Not about startups. About finding the most meaningful work of your life. The roadmap that often leads to founding without ever saying "startup." https://paulgraham.com/greatwork.html
-26. "How to Do What You Love" ... Most people keep their real interests separate from their career. Makes the case for collapsing that gap ... which is usually how companies get born. https://paulgraham.com/love.html
-27. "The Bus Ticket Theory of Genius" ... The thing you're obsessively into that other people find boring? PG argues it's the actual mechanism behind every breakthrough. https://paulgraham.com/genius.html
-28. "Why to Not Not Start a Startup" ... Takes apart every quiet reason you have for not starting ... too young, no idea, don't know business ... and shows why none hold up. https://paulgraham.com/notnot.html
-29. "Before the Startup" ... Written specifically for people who haven't started anything yet. What to focus on now, what to ignore, and how to tell if this path is for you. https://paulgraham.com/before.html
-30. "Superlinear Returns" ... Some efforts compound exponentially; most don't. Why channeling your builder skills into the right project has a payoff structure a normal career can't match. https://paulgraham.com/superlinear.html
-31. "How to Get Startup Ideas" ... The best ideas aren't brainstormed. They're noticed. Teaches you to look at your own frustrations and recognize which ones could be companies. https://paulgraham.com/startupideas.html
-32. "Schlep Blindness" ... The best opportunities hide inside boring, tedious problems everyone avoids. If you're willing to tackle the unsexy thing you see up close, you might already be standing on a company. https://paulgraham.com/schlep.html
-33. "You Weren't Meant to Have a Boss" ... If working inside a big organization has always felt slightly wrong, this explains why. Small groups on self-chosen problems is the natural state for builders. https://paulgraham.com/boss.html
-34. "Relentlessly Resourceful" ... PG's two-word description of the ideal founder. Not "brilliant." Not "visionary." Just someone who keeps figuring things out. If that's you, you're already qualified. https://paulgraham.com/relres.html
+Read [./references/founder-resources.md](./references/founder-resources.md) and share 2-3
+resources matched to what actually came up in the session, mixing categories (never 3 of the
+same type). Present each with title, duration or "essay", a 1-2 sentence blurb tailored to
+their situation, and the URL, then offer to open any of them in their browser.
 
 ### Beat 3: Next Steps
 

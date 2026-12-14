@@ -21,6 +21,7 @@
 - `agy` runs hook commands with `cmd /c` on Windows and `sh -c` elsewhere, in the plugin folder, and ignores `commandWindows`. Point `hooks.json` at `"./hooks/run"`: `cmd` resolves the sibling `hooks/run.cmd`, which runs `bin\<plugin>.exe`; `sh` runs the executable `hooks/run` script, which execs `bin/<plugin>` only on Linux x86_64 and exits 0 elsewhere. A failing `PreToolUse` hook blocks the tool call, so the launcher must stay quiet where no binary ships.
 - `agy` hook payloads are camelCase (`hookEventName`, `transcriptPath`, `conversationId`, `toolCall`). A Stop hook continues the turn with `{"decision":"continue","reason":...}`; it fires for every `terminationReason`, so act only on `NO_TOOL_CALL`. In agy 1.5 `continuationActive` stays `false` during that continuation while the per-turn `executionNum` advances, so loop guards check both. A `PreToolUse` reply without a `decision`, or with an empty one, denies the call; print nothing to leave the call alone.
 - `agy` honors `disable-model-invocation: true` in skill frontmatter.
+- `agy` loads only the first 24 KB of a `SKILL.md`. Keep authored `SKILL.md` files under 24 KB by moving bulky reference sections or mode-specific guides into `references/` next to `SKILL.md` and linking them with relative paths.
 - `agy` cannot add third-party marketplaces; `<plugin>@<marketplace>` and `agy plugin link` resolve only service-published ones.
 
 ## Documentation boundaries
