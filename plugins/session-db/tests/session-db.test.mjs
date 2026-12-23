@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,7 +48,8 @@ const freshDb = async (schema) => {
 };
 
 after(async () => {
-  await Promise.all(servers.map((child) => new Promise((resolve) => child.on("exit", resolve).stdin.end())));
+  await Promise.all(servers.filter((child) => child.exitCode === null && child.signalCode === null)
+    .map((child) => new Promise((resolve) => child.on("exit", resolve).stdin.end())));
   await rm(dataDir, { recursive: true, force: true });
 });
 
@@ -57,6 +59,24 @@ test("negotiates a protocol version and rejects unknown methods", async () => {
   const unknown = await server.request("initialize", { protocolVersion: "1999-01-01" });
   assert.equal(unknown.result.protocolVersion, "2025-11-25");
   assert.equal((await server.request("resources/list")).error.code, -32601);
+});
+
+test("malformed messages do not take the server down", async () => {
+  const child = spawn(process.execPath, [SERVER], { env: { ...process.env, SESSION_DB_DIR: dataDir } });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const reply = async (raw) => {
+    child.stdin.write(`${raw}\n`);
+    return JSON.parse((await lines.next()).value);
+  };
+  assert.equal((await reply("null")).error.code, -32600);
+  assert.equal((await reply("[]")).error.code, -32600);
+  assert.equal((await reply("{")).error.code, -32700);
+  assert.ok((await reply('{"id":1,"method":"initialize","params":null}')).result);
+  assert.equal((await reply('{"id":2,"method":"tools/call","params":null}')).error.code, -32602);
+  const opened = await reply('{"id":3,"method":"tools/call","params":{"name":"open_db","arguments":{"name":null}}}');
+  assert.match(JSON.parse(opened.result.content[0].text).db, /^session-\d+-/);
+  child.stdin.end();
+  await once(child, "exit");
 });
 
 test("agents on separate server processes share one database without losing writes", async () => {
@@ -137,6 +157,21 @@ test("reports truncated results, and RETURNING past the limit still writes every
   assert.deepEqual((await server.call("sql", { db, sql: "SELECT count(*) FROM t" })).rows, [[600]]);
 });
 
+test("the character budget covers the whole call, not each statement", async () => {
+  const db = await freshDb();
+  const results = await server.call("sql", { db, sql: "SELECT hex(zeroblob(4500));".repeat(20) });
+  assert.ok(JSON.stringify(results).length < 45_000);
+  assert.equal(results[0].rows.length, 1);
+  assert.match(results.at(-1).truncated, /only 0 shown/);
+});
+
+test("a constraint checked at commit is reported as a commit failure", async () => {
+  const db = await freshDb("CREATE TABLE p(id PRIMARY KEY); CREATE TABLE c(p REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED)");
+  const { error } = await server.call("sql", { db, sql: "INSERT INTO c VALUES (1); SELECT 1;" });
+  assert.match(error, /^commit: FOREIGN KEY constraint failed/);
+  assert.deepEqual((await server.call("sql", { db, sql: "SELECT count(*) FROM c" })).rows, [[0]]);
+});
+
 test("rejects SQL that escapes the database or its transaction", async () => {
   const db = await freshDb("CREATE TABLE t(a)");
   const before = await readdir(dataDir);
@@ -145,6 +180,9 @@ test("rejects SQL that escapes the database or its transaction", async () => {
     assert.match((await server.call("sql", { db, sql })).error, /disabled/, sql);
   }
   assert.match((await server.call("sql", { db, sql: "ATTACH ? AS x", params: [outside] })).error, /disabled/);
+  assert.match((await server.call("sql", { db, sql: "ATTACH '' AS x" })).error, /disabled/);
+  assert.match((await server.call("sql", { db, sql: "PRAGMA journal_mode = DELETE" })).error, /disabled/);
+  assert.deepEqual((await server.call("sql", { db, sql: "PRAGMA journal_mode" })).rows, [["wal"]]);
   assert.deepEqual(await readdir(dataDir), before);
   assert.match((await server.call("sql", { db, sql: "INSERT INTO t VALUES (1); COMMIT; SELECT bad" })).error, /already one transaction/);
   assert.deepEqual((await server.call("sql", { db, sql: "SELECT count(*) FROM t" })).rows, [[0]]);
@@ -160,6 +198,19 @@ test("bad calls return errors and create nothing", async () => {
   assert.match((await server.call("sql", { db, sql: "SELECT ?; SELECT ?", params: [1] })).error, /exactly one statement/);
   assert.deepEqual(await readdir(dataDir), before);
 });
+
+for (const [ending, stop] of [["closes stdin", (child) => child.stdin.end()], ["is killed", (child) => child.kill("SIGKILL")]]) {
+  test(`a runaway query releases its write lock after the server ${ending}`, async () => {
+    const db = await freshDb("CREATE TABLE t(a)");
+    const doomed = startServer({ SESSION_DB_TIMEOUT_MS: "1500" });
+    const endless = "INSERT INTO t VALUES (0); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n;";
+    doomed.call("sql", { db, sql: endless });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    stop(servers.at(-1));
+    assert.deepEqual(await server.call("sql", { db, sql: "INSERT INTO t VALUES (1)" }), { changes: 1 });
+    assert.deepEqual((await server.call("sql", { db, sql: "SELECT a FROM t" })).rows, [[1]]);
+  });
+}
 
 test("runaway and cancelled queries stop without blocking other calls", async () => {
   const endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) INSERT INTO t SELECT count(*) FROM n";

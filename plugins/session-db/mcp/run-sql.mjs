@@ -1,7 +1,8 @@
 // Runs one `sql` call against a session database, in its own process so the server can kill a runaway query.
-// stdin: {file, sql, params}; stdout: {results} or {error}.
+// stdin: {file, sql, params, timeoutMs}; stdout: {results} or {error}.
 import { DatabaseSync, constants } from "node:sqlite";
 import { text } from "node:stream/consumers";
+import { Worker } from "node:worker_threads";
 
 const MAX_ROWS = 500;
 const MAX_CHARS = 40_000;
@@ -46,7 +47,8 @@ function run(database, statement, params, budget) {
   for (const raw of statement.iterate(...bindings)) {
     const row = raw.map(cell);
     const size = JSON.stringify(row).length;
-    if (budget.rows === 0 || (size > budget.chars && rows.length > 0)) {
+    // The first row of a call is always shown, however wide.
+    if (budget.rows === 0 || (size > budget.chars && budget.rows < MAX_ROWS)) {
       return { columns, rows, truncated: `more rows exist; only ${rows.length} shown. Aggregate, or page with LIMIT/OFFSET` };
     }
     budget.rows -= 1;
@@ -60,13 +62,17 @@ function execute({ file, sql, params }) {
   const database = new DatabaseSync(file, { timeout: BUSY_TIMEOUT_MS });
   let denial;
   let preparing = false;
-  database.setAuthorizer((action, argument) => {
-    // VACUUM attaches a database named "" internally.
-    if (action === constants.SQLITE_ATTACH && argument !== "") {
+  database.setAuthorizer((action, argument, value) => {
+    // Agent SQL is only ever prepared through prepare(). While VACUUM runs, it attaches a database named "" and
+    // begins a transaction itself.
+    if (action === constants.SQLITE_ATTACH && (preparing || argument !== "")) {
       denial = "ATTACH and VACUUM INTO are disabled: a call can only touch its own database";
       return constants.SQLITE_DENY;
     }
-    // Only agent SQL is prepared through prepare(); VACUUM also begins a transaction while it runs.
+    if (action === constants.SQLITE_PRAGMA && argument.toLowerCase() === "journal_mode" && value !== null) {
+      denial = "changing journal_mode is disabled: every agent relies on WAL";
+      return constants.SQLITE_DENY;
+    }
     if (action === constants.SQLITE_TRANSACTION && preparing) {
       denial = "BEGIN/COMMIT/ROLLBACK are disabled: each call is already one transaction";
       return constants.SQLITE_DENY;
@@ -84,6 +90,7 @@ function execute({ file, sql, params }) {
 
   const results = [];
   const budget = { rows: MAX_ROWS, chars: MAX_CHARS };
+  let where = "";
   try {
     if (isBlank(sql)) throw new Error("sql contains no statements");
     let statement = prepare(sql);
@@ -96,19 +103,37 @@ function execute({ file, sql, params }) {
     database.exec("BEGIN IMMEDIATE");
     results.push(run(database, statement, undefined, budget));
     while (!isBlank(rest)) {
+      where = `statement ${results.length + 1}: `;
       statement = prepare(rest);
       rest = rest.slice(statement.sourceSQL.length);
       results.push(run(database, statement, undefined, budget));
     }
+    where = "commit: ";
     database.exec("COMMIT");
     return { results };
   } catch (error) {
     if (database.isTransaction) database.exec("ROLLBACK");
-    const where = results.length > 0 ? `statement ${results.length + 1}: ` : "";
     return { error: `${where}${denial ?? error.message}. Nothing from this call was committed.` };
   } finally {
     database.close();
   }
 }
 
-process.stdout.write(JSON.stringify(execute(JSON.parse(await text(process.stdin)))));
+// The server normally enforces the timeout. This covers a server that was killed mid-query: a synchronous SQLite
+// call blocks this thread, so only another thread can end the process.
+function startWatchdog(timeoutMs) {
+  const source = `setTimeout(() => process.kill(process.pid, "SIGKILL"), ${timeoutMs + 1000})`;
+  new Worker(source, { eval: true }).unref();
+}
+
+function respond(call) {
+  try {
+    return execute(call);
+  } catch (error) {
+    return { error: error.message };
+  }
+}
+
+const call = JSON.parse(await text(process.stdin));
+startWatchdog(call.timeoutMs);
+process.stdout.write(JSON.stringify(respond(call)));

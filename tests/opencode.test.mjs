@@ -25,6 +25,8 @@ test("all plugins load and register expected config", async () => {
   assert.ok(config.command.issue);
   assert.ok(config.command.comments);
   assert.ok(config.command["watch-pr"]);
+  assert.equal(config.mcp["session-db"].command[0], "node");
+  assert.ok(existsSync(config.mcp["session-db"].command[1]));
   assert.deepEqual(config.mcp["watch-pr"], {
     type: "remote",
     url: "https://watch-pr.vza.net/mcp",

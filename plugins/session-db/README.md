@@ -24,10 +24,10 @@ The handle is explicit because some harnesses start a separate MCP server for ea
 ## Behavior
 
 - Each `sql` call is one transaction. Several statements commit together or not at all.
-- Concurrent writers wait for each other for up to 10 seconds. Readers do not block.
+- Concurrent writers wait for each other for up to 10 seconds. A call with a single `SELECT` never waits; a call with several statements queues like a write.
 - A call is stopped after 30 seconds (`SESSION_DB_TIMEOUT_MS` changes this) and rolls back.
 - Results are limited to 500 rows or about 40,000 characters per call and say when rows were left out.
-- `ATTACH` and `VACUUM INTO` are rejected, so a call can only touch its own database.
+- `ATTACH` and `VACUUM INTO` are rejected, so a call can only touch its own database. Changing `journal_mode` is rejected too.
 - Writing a row does not notify other agents. Use the harness's messaging to wake one.
 
 Databases stay in `~/.session-db/` (or `SESSION_DB_DIR`) until you delete them. See the [privacy policy](PRIVACY.md).
