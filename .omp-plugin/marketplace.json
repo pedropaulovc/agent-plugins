@@ -93,6 +93,10 @@
     {
       "name": "dsh-context-details",
       "source": "./plugins/dsh-context-details"
+    },
+    {
+      "name": "session-db",
+      "source": "./plugins/session-db"
     }
   ]
 }

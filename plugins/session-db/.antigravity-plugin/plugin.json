@@ -1,0 +1,20 @@
+{
+  "name": "session-db",
+  "description": "Blank SQLite database per session, shared by the main agent and its subagents for message boards, task claims, scratch data, time series, and full-text search.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Pedro Paulo Vezza Campos"
+  },
+  "homepage": "https://go.vza.net/agent-plugins/session-db/docs",
+  "repository": "https://github.com/pedropaulovc/agent-plugins",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "skill",
+    "sqlite",
+    "subagents",
+    "coordination",
+    "scratchpad"
+  ],
+  "logo": "icon.svg"
+}

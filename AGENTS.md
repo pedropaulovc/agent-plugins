@@ -48,6 +48,12 @@
 - `alt-text` favors the information a post would lose without the image over exhaustive visual description.
 - The platform limits and writing rules published in `README.md` are a subset. Keep them in sync with `plugins/alt-text/skills/alt-text/SKILL.md`, which owns the full list and default length.
 
+### Session database
+
+- `session-db` passes an explicit handle because a harness may start one MCP server per session or one per subagent; the server keeps no state of its own. Never fall back to a per-process default database: subagents would silently get separate ones.
+- Each `sql` call runs in a child process, because `node:sqlite` cannot interrupt a running statement. The server has no npm dependencies, so no host needs an install step.
+- The MCP entry differs per host: Claude Code and OMP expand `${CLAUDE_PLUGIN_ROOT}`, `agy` expands `${PLUGIN_ROOT}` in `mcp_config.json`, and Codex expands neither but resolves a relative `cwd` against the plugin root.
+
 ### OMP persistence
 
 - `omp-persist-system-prompt` stores each distinct effective system prompt and provider tool context as hidden custom session metadata for transcript indexing.
