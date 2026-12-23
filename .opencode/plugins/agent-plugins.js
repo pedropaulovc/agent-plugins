@@ -9,6 +9,7 @@ export { NoFetchPlugin } from "../../plugins/no-fetch/.opencode/plugins/no-fetch
 export { OnePasswordPlugin } from "../../plugins/onepassword/.opencode/plugins/onepassword.js";
 export { PlaywrightCliHeadedPlugin } from "../../plugins/playwright-cli-headed/.opencode/plugins/playwright-cli-headed.js";
 export { PrCommentsPlugin } from "../../plugins/pr-comments/.opencode/plugins/pr-comments.js";
+export { SessionDbPlugin } from "../../plugins/session-db/.opencode/plugins/session-db.js";
 export { SuperpowersPlugin } from "../../plugins/superpowers/.opencode/plugins/superpowers.js";
 export { UnrelatedIssueDetectorPlugin } from "../../plugins/unrelated-issue-detector/.opencode/plugins/unrelated-issue-detector.js";
 export { WatchPrPlugin } from "../../plugins/watch-pr/.opencode/plugins/watch-pr.js";

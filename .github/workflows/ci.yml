@@ -118,6 +118,9 @@ jobs:
       - name: Test OMP ask image guard extension
         run: npm run test:omp-ask-image-guard
 
+      - name: Test session database MCP server
+        run: npm run test:session-db
+
       - name: Check OpenCode package versions match plugin manifests
         run: |
           fail=0

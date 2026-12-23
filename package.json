@@ -12,7 +12,8 @@
     "test:opencode": "node --test tests/opencode.test.mjs",
     "test:usage": "node --test tests/record-memory-usage.test.mjs",
     "test:watch-pr": "node --test tests/watch-pr-monitor.test.mjs",
-    "test:omp-ask-image-guard": "node --test plugins/omp-ask-image-guard/tests/ask-image-guard.test.mjs"
+    "test:omp-ask-image-guard": "node --test plugins/omp-ask-image-guard/tests/ask-image-guard.test.mjs",
+    "test:session-db": "node --test plugins/session-db/tests/session-db.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",

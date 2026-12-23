@@ -46,7 +46,7 @@ Plugins with a `.antigravity-plugin/` manifest install natively from their GitHu
 agy plugin install https://github.com/pedropaulovc/agent-plugins/tree/main/plugins/<plugin-name>
 ```
 
-Supported: `mediocrity-detector`, `unrelated-issue-detector`, `playwright-cli-headed`, `watch-pr`, `worktree-reset`, `cloudflare-temp-accounts`, and `developing-solidworks`. `agy` resolves `<plugin>@<marketplace>` only against marketplaces its service publishes, and `agy plugin link` accepts only those, so this repository cannot be added as an `agy` marketplace. Sign in to the `watch-pr` MCP server from `/plugin`; `/watch-pr` runs a same-session watcher subagent in `agy`.
+Supported: `mediocrity-detector`, `unrelated-issue-detector`, `playwright-cli-headed`, `watch-pr`, `worktree-reset`, `cloudflare-temp-accounts`, `developing-solidworks`, and `session-db`. `agy` resolves `<plugin>@<marketplace>` only against marketplaces its service publishes, and `agy plugin link` accepts only those, so this repository cannot be added as an `agy` marketplace. Sign in to the `watch-pr` MCP server from `/plugin`; `/watch-pr` runs a same-session watcher subagent in `agy`.
 
 ### Oh My Pi (OMP)
 
@@ -101,6 +101,7 @@ These plugins are useful across projects.
 |---|---|---|
 | [superpowers](plugins/superpowers) | Skills | Skills for TDD, debugging, and collaboration, vendored from [obra/superpowers](https://github.com/obra/superpowers) |
 | [windows-bash-guard](plugins/windows-bash-guard) | Hook | Fixes Windows and Bash path pitfalls such as backslash paths and `/dev/stdin` before execution |
+| [session-db](plugins/session-db) | MCP Server + Skill | Gives an agent and its subagents one blank SQLite database per session for message boards, task claims, scratch data, time series, and full-text search |
 | [memory-to-repo](plugins/memory-to-repo) | Hook + Skills | Blocks auto-memory CRUD in the machine-local directory and redirects it to the repository's `./memory/` directory so memory is git-tracked and shareable |
 
 ### Plugins for specific tools and workflows

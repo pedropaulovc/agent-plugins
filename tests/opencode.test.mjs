@@ -7,7 +7,7 @@ const directory = process.cwd();
 const idleEvent = (sessionID) => ({ event: { type: "session.idle", properties: { sessionID } } });
 
 test("all plugins load and register expected config", async () => {
-  assert.equal(Object.keys(plugins).length, 16);
+  assert.equal(Object.keys(plugins).length, 17);
   const config = {};
   const client = {
     session: {
@@ -19,12 +19,14 @@ test("all plugins load and register expected config", async () => {
     const hooks = await plugin({ client, directory, worktree: directory });
     if (hooks.config) await hooks.config(config);
   }
-  assert.equal(config.skills.paths.length, 10);
+  assert.equal(config.skills.paths.length, 11);
   assert.equal(Object.keys(config.command).length, 12);
   assert.ok(config.command["alt-text"]);
   assert.ok(config.command.issue);
   assert.ok(config.command.comments);
   assert.ok(config.command["watch-pr"]);
+  assert.equal(config.mcp["session-db"].command[0], "node");
+  assert.ok(existsSync(config.mcp["session-db"].command[1]));
   assert.deepEqual(config.mcp["watch-pr"], {
     type: "remote",
     url: "https://watch-pr.vza.net/mcp",
