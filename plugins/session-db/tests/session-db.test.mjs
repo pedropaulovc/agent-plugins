@@ -202,7 +202,7 @@ test("bad calls return errors and create nothing", async () => {
 for (const [ending, stop] of [["closes stdin", (child) => child.stdin.end()], ["is killed", (child) => child.kill("SIGKILL")]]) {
   test(`a runaway query releases its write lock after the server ${ending}`, async () => {
     const db = await freshDb("CREATE TABLE t(a)");
-    const doomed = startServer({ SESSION_DB_TIMEOUT_MS: "1500" });
+    const doomed = startServer();
     const endless = "INSERT INTO t VALUES (0); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n;";
     doomed.call("sql", { db, sql: endless });
     await new Promise((resolve) => setTimeout(resolve, 700));

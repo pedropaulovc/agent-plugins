@@ -100,7 +100,7 @@ async function runSql({ db, sql, params }, signal) {
   const options = { timeout: QUERY_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: 16 << 20, windowsHide: true, signal };
   const finished = execFileAsync(process.execPath, ["--no-warnings", RUNNER], options);
   finished.child.stdin.on("error", () => {}); // a child that died before reading is reported through `finished`
-  finished.child.stdin.end(JSON.stringify({ file, sql, params, timeoutMs: QUERY_TIMEOUT_MS }));
+  finished.child.stdin.end(JSON.stringify({ file, sql, params }));
   const { stdout } = await finished.catch((error) => {
     if (error.killed) throw new Error(`stopped after ${QUERY_TIMEOUT_MS / 1000}s; nothing from this call was committed`);
     throw new Error(error.stderr?.trim() || error.message);

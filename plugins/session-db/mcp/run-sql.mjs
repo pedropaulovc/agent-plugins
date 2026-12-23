@@ -1,5 +1,5 @@
 // Runs one `sql` call against a session database, in its own process so the server can kill a runaway query.
-// stdin: {file, sql, params, timeoutMs}; stdout: {results} or {error}.
+// stdin: {file, sql, params}; stdout: {results} or {error}.
 import { DatabaseSync, constants } from "node:sqlite";
 import { text } from "node:stream/consumers";
 import { Worker } from "node:worker_threads";
@@ -119,10 +119,10 @@ function execute({ file, sql, params }) {
   }
 }
 
-// The server normally enforces the timeout. This covers a server that was killed mid-query: a synchronous SQLite
-// call blocks this thread, so only another thread can end the process.
-function startWatchdog(timeoutMs) {
-  const source = `setTimeout(() => process.kill(process.pid, "SIGKILL"), ${timeoutMs + 1000})`;
+// The server enforces the timeout, so a query must not outlive it and keep the write lock. A synchronous SQLite call
+// blocks this thread, so another one watches for the server's death. Windows ends the child with its parent already.
+function exitWithServer() {
+  const source = `setInterval(() => process.ppid === ${process.ppid} || process.kill(process.pid, "SIGKILL"), 500)`;
   new Worker(source, { eval: true }).unref();
 }
 
@@ -135,5 +135,5 @@ function respond(call) {
 }
 
 const call = JSON.parse(await text(process.stdin));
-startWatchdog(call.timeoutMs);
+if (process.platform !== "win32") exitWithServer();
 process.stdout.write(JSON.stringify(respond(call)));
