@@ -19,9 +19,10 @@ const USAGE = `Usage: node tools/pedro-microblog/download-microblog.mjs [options
 Options:
   --output PATH                 Archive directory (default: /tmp/pedro-microblog-archive)
   --platform LIST               all, twitter, threads, mastodon, bluesky (default: all)
+  --x-provider NAME             twitterapi (default) or blipbird (uses BLIPBIRD_API_KEY, paid)
   --x-env-file PATH             Env file containing TWITTERAPI_API_TOKEN
                                 (default: /tmp/twitterapi.env)
-  --twitter-min-interval-ms N   Delay between TwitterAPI.io requests (default: 5000)
+  --twitter-min-interval-ms N   Delay between X requests (default: 5000)
   --threads-handle HANDLE       Threads handle (default: pedropaulovc)
   --threads-session NAME        Named headed playwright-cli session
                                 (default: pedro-microblog-threads)
@@ -36,6 +37,7 @@ function parseArgs(argv) {
   const options = {
     output: DEFAULT_OUTPUT,
     platforms: ["twitter", "threads", "mastodon", "bluesky"],
+    xProvider: "twitterapi",
     xEnvFile: DEFAULT_X_ENV_FILE,
     twitterMinIntervalMs: 5000,
     threadsHandle: DEFAULT_THREADS_HANDLE,
@@ -65,6 +67,7 @@ function parseArgs(argv) {
     const specs = {
       "--output": ["output", value => value],
       "--platform": ["platforms", value => value.split(",").map(item => item.trim().toLowerCase())],
+      "--x-provider": ["xProvider", value => value],
       "--x-env-file": ["xEnvFile", value => value],
       "--twitter-min-interval-ms": ["twitterMinIntervalMs", value => positiveInteger(value, "--twitter-min-interval-ms")],
       "--threads-handle": ["threadsHandle", value => value.replace(/^@/, "")],
@@ -80,6 +83,7 @@ function parseArgs(argv) {
     index = nextIndex;
   }
 
+  if (!["twitterapi", "blipbird"].includes(options.xProvider)) throw new Error("Invalid --x-provider");
   const aliases = new Map([["x", "twitter"], ["bsky", "bluesky"]]);
   options.platforms = [...new Set(options.platforms.map(platform => aliases.get(platform) ?? platform))];
   const supported = new Set(["twitter", "threads", "mastodon", "bluesky"]);
@@ -113,6 +117,7 @@ async function requestJson(url, options = {}) {
       response = await fetch(url, {
         method: options.method ?? "GET",
         headers: { accept: "application/json", "user-agent": USER_AGENT, ...(options.headers ?? {}) },
+        redirect: options.headers?.["X-API-Key"] ? "error" : "follow",
         signal: AbortSignal.timeout(options.timeoutMs ?? 30000),
       });
     } catch (error) {
@@ -126,6 +131,9 @@ async function requestJson(url, options = {}) {
       data = text ? JSON.parse(text) : null;
     } catch {
       throw new Error(`${url} returned non-JSON (${response.status})`);
+    }
+    if (response.ok && options.headers?.["X-API-Key"] && data?.status === "error") {
+      throw new Error(`X API error on ${new URL(url).pathname}`);
     }
     if (response.ok) return { data, headers: response.headers, status: response.status };
     const transient = response.status === 429 || response.status >= 500;
@@ -244,7 +252,7 @@ function twitterSearchQuery(handle, start, end) {
   return `from:${handle} since_time:${Math.floor(start.valueOf() / 1000)} until_time:${Math.floor(end.valueOf() / 1000)}`;
 }
 
-async function crawlTwitterSearch({ handle, token, profile, capturedAt, options, posts }) {
+async function crawlTwitterSearch({ handle, api, token, profile, capturedAt, options, posts }) {
   const created = new Date(profile.createdAt ?? "2006-03-21T00:00:00Z");
   const end = new Date();
   const warnings = [];
@@ -271,7 +279,7 @@ async function crawlTwitterSearch({ handle, token, profile, capturedAt, options,
     while (pages < options.maxPages) {
       const params = new URLSearchParams({ query: twitterSearchQuery(handle, start, windowEnd), queryType: "Latest" });
       if (cursor) params.set("cursor", cursor);
-      const payload = (await request(`${X_API}/twitter/tweet/advanced_search?${params}`)).data;
+      const payload = (await request(`${api}/twitter/tweet/advanced_search?${params}`)).data;
       pages += 1;
       for (const raw of tweetArray(payload)) {
         const author = first(raw, ["userName", "author?.userName", "author?.handle"]);
@@ -285,7 +293,7 @@ async function crawlTwitterSearch({ handle, token, profile, capturedAt, options,
       const next = nextCursor(payload);
       if (!next) break;
       if (seenCursors.has(next)) {
-        warnings.push(`TwitterAPI.io repeated a cursor in ${start.toISOString()}..${windowEnd.toISOString()}.`);
+        warnings.push(`X API repeated a cursor in ${start.toISOString()}..${windowEnd.toISOString()}.`);
         complete = false;
         stopReason = "repeated_cursor";
         break;
@@ -303,7 +311,7 @@ async function crawlTwitterSearch({ handle, token, profile, capturedAt, options,
   return { pages, warnings, complete, stopReason };
 }
 
-async function crawlTwitterTimeline({ userId, token, capturedAt, options, posts }) {
+async function crawlTwitterTimeline({ userId, api, token, capturedAt, options, posts }) {
   let cursor = "";
   let pages = 0;
   let complete = false;
@@ -316,7 +324,7 @@ async function crawlTwitterTimeline({ userId, token, capturedAt, options, posts 
     const params = new URLSearchParams({ userId, includeReplies: "true" });
     if (cursor) params.set("cursor", cursor);
     previousRequest = Date.now();
-    const payload = (await requestJson(`${X_API}/twitter/user/last_tweets?${params}`, { headers: { "X-API-Key": token } })).data;
+    const payload = (await requestJson(`${api}/twitter/user/last_tweets?${params}`, { headers: { "X-API-Key": token } })).data;
     pages += 1;
     for (const raw of tweetArray(payload)) addPost(posts, normalizePost("twitter", raw, capturedAt, { provenance: { source: "last_tweets", page: pages } }));
     const next = nextCursor(payload);
@@ -335,16 +343,19 @@ async function crawlTwitterTimeline({ userId, token, capturedAt, options, posts 
   return { pages, complete, stopReason };
 }
 
-async function downloadTwitter(options, capturedAt) {
-  const token = await readToken(options.xEnvFile);
-  const infoUrl = `${X_API}/twitter/user/info?userName=${encodeURIComponent("pedrovc")}`;
+export async function downloadTwitter(options, capturedAt) {
+  const blipbird = options.xProvider === "blipbird";
+  const api = blipbird ? "https://api.blipbird.com" : X_API;
+  const token = blipbird ? process.env.BLIPBIRD_API_KEY?.trim() : await readToken(options.xEnvFile);
+  if (!token) throw new Error(blipbird ? "Missing BLIPBIRD_API_KEY" : "Empty TwitterAPI.io token");
+  const infoUrl = `${api}/twitter/user/info?userName=${encodeURIComponent("pedrovc")}`;
   const infoPayload = (await requestJson(infoUrl, { headers: { "X-API-Key": token } })).data;
   const profile = infoPayload?.data ?? infoPayload;
   const userId = String(first(profile, ["id", "userId"]));
   if (!userId || userId === "null") throw new Error("Twitter profile response did not contain a user ID");
   const posts = new Map();
-  const search = await crawlTwitterSearch({ handle: "pedrovc", token, profile, capturedAt, options, posts });
-  const timeline = await crawlTwitterTimeline({ userId, token, capturedAt, options, posts });
+  const search = await crawlTwitterSearch({ handle: "pedrovc", api, token, profile, capturedAt, options, posts });
+  const timeline = await crawlTwitterTimeline({ userId, api, token, capturedAt, options, posts });
   const complete = search.complete && timeline.complete;
   const stopReasons = [...new Set([search, timeline].filter(crawl => !crawl.complete).map(crawl => crawl.stopReason))];
   return {
@@ -573,7 +584,9 @@ async function main() {
   if (results.some(result => result.status !== "ok") && !options.allowPartial) process.exitCode = 1;
 }
 
-main().catch(error => {
-  process.stderr.write(`${error.message}\n${USAGE}`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    process.stderr.write(`${error.message}\n${USAGE}`);
+    process.exitCode = 1;
+  });
+}
