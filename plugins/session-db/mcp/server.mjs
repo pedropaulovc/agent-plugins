@@ -19,10 +19,16 @@ const QUERY_TIMEOUT_MS = Number(process.env.SESSION_DB_TIMEOUT_MS) || 30_000;
 const RUNNER = fileURLToPath(new URL("./run-sql.mjs", import.meta.url));
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
+const SCRATCH_DIRECTORY =
+  "the scratch directory your harness gives this session (the scratchpad in Claude Code, the output of " +
+  "`realpath local://` in OMP, the artifact directory in Antigravity)";
+
+// Some hosts show tool schemas only on demand, so the directory hint is needed here as well.
 const INSTRUCTIONS =
   "A blank SQLite database for this session's bookkeeping, shared by the main agent and its subagents: message boards, " +
-  "task claims, scratch calculations, time series, full-text search. The main agent calls open_db once and passes the " +
-  "handle to each subagent in its prompt or a message. An agent that was given a handle uses it and never opens another.";
+  "task claims, scratch calculations, time series, full-text search. The main agent calls open_db once, with " +
+  `${SCRATCH_DIRECTORY} as its directory, and passes the handle to each subagent in its prompt or a message. ` +
+  "An agent that was given a handle uses it and never opens another.";
 
 const TOOLS = [
   {
@@ -38,8 +44,8 @@ const TOOLS = [
         directory: {
           type: "string",
           description:
-            "Absolute path of the scratch or temporary directory your harness gives this session; created if missing. " +
-            "Without one, use a new directory under the system temp directory, not the project",
+            `Absolute path of ${SCRATCH_DIRECTORY}. Only if there is none, use a new directory under the system temp ` +
+            "directory, never the project. Created if missing",
         },
         name: { type: "string", description: "Short label for the file name, e.g. the task name" },
       },
