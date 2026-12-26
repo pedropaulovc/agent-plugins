@@ -6,6 +6,6 @@ The plugin runs a local MCP server that executes the SQL an agent sends it. The 
 
 ## Storage and data destinations
 
-Each database is a file in `~/.session-db/`, or in `SESSION_DB_DIR` when that variable is set. The server creates the directory readable only by the current user on POSIX systems. It never deletes a database; remove files from that directory when you no longer need them. SQL and results also pass through the host agent, which handles them under its own session-storage and model-provider policies.
+Each database is a file in the directory the agent passes to `open_db`, normally the scratch directory its harness provides. On POSIX systems the server creates the file readable only by the current user. It never deletes a database; the file remains until the harness, the operating system, or you remove it. SQL and results also pass through the host agent, which handles them under its own session-storage and model-provider policies.
 
 The server makes no network request, reads no credentials, and rejects SQL that would attach or write another database file.

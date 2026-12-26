@@ -1,6 +1,6 @@
 {
   "name": "@pedropaulovc/session-db",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Per-session SQLite database shared by an agent and its subagents",
   "type": "module",
   "main": ".opencode/plugins/session-db.js"
