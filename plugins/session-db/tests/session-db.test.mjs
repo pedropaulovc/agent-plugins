@@ -86,7 +86,7 @@ test("open_db creates a private database in the given directory", async () => {
   const { db } = await server.call("open_db", { directory, name: "x" });
   assert.equal(resolve(dirname(db)), directory);
   assert.ok(!db.includes("\\"));
-  await server.call("sql", { db, sql: "CREATE TABLE t(a)" });
+  assert.deepEqual(await server.call("sql", { db, sql: "CREATE TABLE t(a)" }), { changes: 0 });
   if (process.platform !== "win32") assert.equal((await stat(db)).mode & 0o777, 0o600);
 });
 
@@ -115,7 +115,7 @@ test("sql refuses files that open_db did not create and leaves them unchanged", 
 test("the session database marker survives VACUUM and cannot be changed", async () => {
   const db = await freshDb("CREATE TABLE t(a)");
   assert.match((await server.call("sql", { db, sql: "PRAGMA application_id = 1" })).error, /disabled/);
-  await server.call("sql", { db, sql: "VACUUM" });
+  assert.deepEqual(await server.call("sql", { db, sql: "VACUUM" }), { changes: 0 });
   assert.deepEqual((await server.call("sql", { db, sql: "SELECT count(*) FROM t" })).rows, [[0]]);
 });
 

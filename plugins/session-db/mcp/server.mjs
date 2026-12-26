@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -94,17 +94,20 @@ async function openDb({ directory, name }) {
   const label = slug.replace(/^-|-$/g, "") || "session";
   const stamp = new Date().toISOString().slice(0, 16).replace(/\D/g, "");
   const path = join(directory, `${label}-${stamp}-${randomBytes(3).toString("hex")}.sqlite`);
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   // The directory may be readable by others. SQLite gives its -wal and -shm files the same mode as this one.
   closeSync(openSync(path, "wx", 0o600));
-  const database = new DatabaseSync(path);
+  let database;
   try {
+    database = new DatabaseSync(path);
     // Set before WAL, so it reaches the main file immediately.
     database.exec(`PRAGMA application_id = ${APPLICATION_ID}`);
-    // WAL persists in the file: a lone SELECT never waits for the writer.
-    database.exec("PRAGMA journal_mode = WAL");
+    // WAL persists in the file: a lone SELECT never waits for the writer. SQLite keeps the old mode, without an
+    // error, where the file system cannot support WAL.
+    const { journal_mode: mode } = database.prepare("PRAGMA journal_mode = WAL").get();
+    if (mode !== "wal") throw new Error(`${directory} does not support SQLite WAL; use a directory on a local disk`);
   } catch (error) {
-    database.close();
+    database?.close();
     rmSync(path, { force: true });
     throw error;
   }
