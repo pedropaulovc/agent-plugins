@@ -51,6 +51,7 @@
 ### Session database
 
 - `session-db` passes an explicit handle because a harness may start one MCP server per session or one per subagent; the server keeps no state of its own. Never fall back to a per-process default database: subagents would silently get separate ones.
+- `open_db` requires `directory` because hosts tell the agent, not the MCP server, where the session's scratch directory is. The handle is the file's full path, since a subagent's server has no other way to find it. `open_db` marks each file with an SQLite `application_id`, and `sql` checks it in the raw header before opening the file; keep that check, or a handle could reach any SQLite file on disk.
 - Each `sql` call runs in a child process, because `node:sqlite` cannot interrupt a running statement. The server has no npm dependencies, so no host needs an install step.
 - The MCP entry differs per host: Claude Code and OMP expand `${CLAUDE_PLUGIN_ROOT}`, `agy` expands `${PLUGIN_ROOT}` in `mcp_config.json`, and Codex expands neither but resolves a relative `cwd` against the plugin root.
 

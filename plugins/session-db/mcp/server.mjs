@@ -3,15 +3,18 @@
 // state lives in the database file and SQLite's file locking serializes writers.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const DATA_DIR = resolve(process.env.SESSION_DB_DIR || join(homedir(), ".session-db"));
+// A Git Bash path such as /c/tmp would land in C:\c\tmp, and WAL does not work on network shares.
+const LOCAL_PATH = process.platform === "win32" ? /^[a-z]:[\\/]/i : /^\//;
+// Stored in the SQLite header of every database open_db creates, so `sql` refuses any other file.
+const APPLICATION_ID = 0x53444231; // "SDB1"
+const APPLICATION_ID_OFFSET = 68;
 const QUERY_TIMEOUT_MS = Number(process.env.SESSION_DB_TIMEOUT_MS) || 30_000;
 const RUNNER = fileURLToPath(new URL("./run-sql.mjs", import.meta.url));
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -26,11 +29,21 @@ const TOOLS = [
     name: "open_db",
     title: "Create a session database",
     description:
-      "Create an empty SQLite database and return its handle. Call once per session, from the main agent, then put the " +
-      "handle in every subagent prompt or message; agents given a handle use it instead of calling this.",
+      "Create an empty SQLite database in your scratch directory and return its handle. Call once per session, from the " +
+      "main agent, then put the handle in every subagent prompt or message; agents given a handle use it instead of " +
+      "calling this.",
     inputSchema: {
       type: "object",
-      properties: { name: { type: "string", description: "Short label for the handle, e.g. the task name" } },
+      properties: {
+        directory: {
+          type: "string",
+          description:
+            "Absolute path of the scratch or temporary directory your harness gives this session; created if missing. " +
+            "Without one, use a new directory under the system temp directory, not the project",
+        },
+        name: { type: "string", description: "Short label for the file name, e.g. the task name" },
+      },
+      required: ["directory"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -45,7 +58,7 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        db: { type: "string", description: "Handle returned by open_db" },
+        db: { type: "string", description: "Handle returned by open_db: the database's full path" },
         sql: { type: "string" },
         params: {
           anyOf: [{ type: "array", items: {} }, { type: "object" }],
@@ -61,7 +74,11 @@ const TOOLS = [
   },
 ];
 
-async function openDb({ name }) {
+async function openDb({ directory, name }) {
+  if (typeof directory !== "string" || !LOCAL_PATH.test(directory)) {
+    const example = process.platform === "win32" ? "C:/Users/me/AppData/Local/Temp/my-session" : "/tmp/my-session";
+    throw new Error(`directory must be an absolute local path such as ${example}`);
+  }
   // Imported here so an unsupported Node still starts the server and reports why the tool fails.
   const { DatabaseSync } = await import("node:sqlite").catch(() => ({}));
   if (!DatabaseSync?.prototype.setAuthorizer) {
@@ -70,11 +87,14 @@ async function openDb({ name }) {
   const slug = String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
   const label = slug.replace(/^-|-$/g, "") || "session";
   const stamp = new Date().toISOString().slice(0, 16).replace(/\D/g, "");
-  const db = `${label}-${stamp}-${randomBytes(3).toString("hex")}`;
-  const path = join(DATA_DIR, `${db}.sqlite`);
-  mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  const path = join(directory, `${label}-${stamp}-${randomBytes(3).toString("hex")}.sqlite`);
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  // The directory may be readable by others. SQLite gives its -wal and -shm files the same mode as this one.
+  closeSync(openSync(path, "wx", 0o600));
   const database = new DatabaseSync(path);
   try {
+    // Set before WAL, so it reaches the main file immediately.
+    database.exec(`PRAGMA application_id = ${APPLICATION_ID}`);
     // WAL persists in the file: a lone SELECT never waits for the writer.
     database.exec("PRAGMA journal_mode = WAL");
   } catch (error) {
@@ -83,7 +103,21 @@ async function openDb({ name }) {
     throw error;
   }
   database.close();
-  return { db, path };
+  // Agents retype the handle inside JSON, where backslashes are easily mangled.
+  return { db: process.platform === "win32" ? path.replaceAll("\\", "/") : path };
+}
+
+// Reads the header without SQLite, which could create or checkpoint files next to a database that is not ours.
+function isSessionDb(file) {
+  if (!LOCAL_PATH.test(file) || !statSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+  const header = Buffer.alloc(APPLICATION_ID_OFFSET + 4);
+  const descriptor = openSync(file, "r");
+  try {
+    readSync(descriptor, header, 0, header.length, 0);
+  } finally {
+    closeSync(descriptor);
+  }
+  return header.readUInt32BE(APPLICATION_ID_OFFSET) === APPLICATION_ID;
 }
 
 const execFileAsync = promisify(execFile);
@@ -93,14 +127,11 @@ async function runSql({ db, sql, params }, signal) {
   if (params !== undefined && (params === null || typeof params !== "object")) {
     throw new Error("params must be an array or an object");
   }
-  const file = join(DATA_DIR, `${db}.sqlite`);
-  if (!/^[a-z0-9-]+$/.test(db) || !existsSync(file)) {
-    throw new Error(`no database "${db}" in ${DATA_DIR}; use the exact handle open_db returned`);
-  }
+  if (!isSessionDb(db)) throw new Error(`"${db}" is not a session database; use the exact handle open_db returned`);
   const options = { timeout: QUERY_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: 16 << 20, windowsHide: true, signal };
   const finished = execFileAsync(process.execPath, ["--no-warnings", RUNNER], options);
   finished.child.stdin.on("error", () => {}); // a child that died before reading is reported through `finished`
-  finished.child.stdin.end(JSON.stringify({ file, sql, params }));
+  finished.child.stdin.end(JSON.stringify({ file: db, sql, params }));
   const { stdout } = await finished.catch((error) => {
     if (error.killed) throw new Error(`stopped after ${QUERY_TIMEOUT_MS / 1000}s; nothing from this call was committed`);
     throw new Error(error.stderr?.trim() || error.message);

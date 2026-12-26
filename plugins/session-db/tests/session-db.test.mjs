@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -14,7 +15,7 @@ const servers = [];
 
 function startServer(env = {}) {
   const child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, SESSION_DB_DIR: dataDir, ...env },
+    env: { ...process.env, ...env },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const pending = new Map();
@@ -42,7 +43,7 @@ function startServer(env = {}) {
 
 const server = startServer();
 const freshDb = async (schema) => {
-  const { db } = await server.call("open_db", { name: "Test DB!" });
+  const { db } = await server.call("open_db", { directory: dataDir, name: "Test DB!" });
   if (schema) await server.call("sql", { db, sql: schema });
   return db;
 };
@@ -62,7 +63,7 @@ test("negotiates a protocol version and rejects unknown methods", async () => {
 });
 
 test("malformed messages do not take the server down", async () => {
-  const child = spawn(process.execPath, [SERVER], { env: { ...process.env, SESSION_DB_DIR: dataDir } });
+  const child = spawn(process.execPath, [SERVER]);
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const reply = async (raw) => {
     child.stdin.write(`${raw}\n`);
@@ -73,10 +74,49 @@ test("malformed messages do not take the server down", async () => {
   assert.equal((await reply("{")).error.code, -32700);
   assert.ok((await reply('{"id":1,"method":"initialize","params":null}')).result);
   assert.equal((await reply('{"id":2,"method":"tools/call","params":null}')).error.code, -32602);
-  const opened = await reply('{"id":3,"method":"tools/call","params":{"name":"open_db","arguments":{"name":null}}}');
-  assert.match(JSON.parse(opened.result.content[0].text).db, /^session-\d+-/);
+  const params = { name: "open_db", arguments: { directory: dataDir, name: null } };
+  const opened = await reply(JSON.stringify({ id: 3, method: "tools/call", params }));
+  assert.match(JSON.parse(opened.result.content[0].text).db, /\/session-\d+-[^/]+\.sqlite$/);
   child.stdin.end();
   await once(child, "exit");
+});
+
+test("open_db creates a private database in the given directory", async () => {
+  const directory = join(dataDir, "not", "yet there");
+  const { db } = await server.call("open_db", { directory, name: "x" });
+  assert.equal(resolve(dirname(db)), directory);
+  assert.ok(!db.includes("\\"));
+  await server.call("sql", { db, sql: "CREATE TABLE t(a)" });
+  if (process.platform !== "win32") assert.equal((await stat(db)).mode & 0o777, 0o600);
+});
+
+test("open_db requires an absolute local directory", async () => {
+  const invalid = [undefined, null, "", "scratch", "~/scratch", "local://"];
+  if (process.platform === "win32") invalid.push("/c/tmp", "\\\\host\\share", "C:scratch");
+  for (const directory of invalid) {
+    assert.match((await server.call("open_db", { directory })).error, /absolute local path/, String(directory));
+  }
+});
+
+test("sql refuses files that open_db did not create and leaves them unchanged", async () => {
+  const foreign = join(dataDir, "foreign.sqlite");
+  const database = new DatabaseSync(foreign);
+  database.exec("PRAGMA journal_mode = WAL; CREATE TABLE t(a)");
+  database.close();
+  const contents = await readFile(foreign);
+  const before = await readdir(dataDir);
+  for (const db of [foreign, SERVER, dataDir]) {
+    assert.match((await server.call("sql", { db, sql: "DROP TABLE t" })).error, /not a session database/, db);
+  }
+  assert.deepEqual(await readFile(foreign), contents);
+  assert.deepEqual(await readdir(dataDir), before);
+});
+
+test("the session database marker survives VACUUM and cannot be changed", async () => {
+  const db = await freshDb("CREATE TABLE t(a)");
+  assert.match((await server.call("sql", { db, sql: "PRAGMA application_id = 1" })).error, /disabled/);
+  await server.call("sql", { db, sql: "VACUUM" });
+  assert.deepEqual((await server.call("sql", { db, sql: "SELECT count(*) FROM t" })).rows, [[0]]);
 });
 
 test("agents on separate server processes share one database without losing writes", async () => {
@@ -192,8 +232,8 @@ test("rejects SQL that escapes the database or its transaction", async () => {
 test("bad calls return errors and create nothing", async () => {
   const db = await freshDb();
   const before = await readdir(dataDir);
-  assert.match((await server.call("sql", { db: "typo", sql: "SELECT 1" })).error, /no database "typo"/);
-  assert.match((await server.call("sql", { db: `../${db}`, sql: "SELECT 1" })).error, /no database/);
+  assert.match((await server.call("sql", { db: "typo", sql: "SELECT 1" })).error, /"typo" is not a session database/);
+  assert.match((await server.call("sql", { db: `${db}x`, sql: "SELECT 1" })).error, /not a session database/);
   assert.match((await server.call("sql", { db, sql: " -- nothing" })).error, /no statements/);
   assert.match((await server.call("sql", { db, sql: "SELECT ?; SELECT ?", params: [1] })).error, /exactly one statement/);
   assert.deepEqual(await readdir(dataDir), before);

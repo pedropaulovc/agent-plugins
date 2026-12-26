@@ -9,17 +9,21 @@ Two MCP tools (your harness may prefix their names): `open_db` creates an empty 
 
 ## Bootstrap
 
-1. **Main agent:** call `open_db` once with a short `name`. Keep the returned `db` handle in your notes so it survives compaction.
+1. **Main agent:** call `open_db` once with a `directory` and a short `name`. Keep the returned `db` handle in your notes so it survives compaction.
+
+   `directory` is the absolute path of the scratch directory your harness gives this session, for example Claude Code's scratchpad, the output of `realpath local://` in OMP, or Antigravity's artifact directory. If you know of none, use a new directory under the system temp directory. Keep it out of the project so the database is never committed.
 2. Create the shared tables before spawning anyone. Put comments inside each `CREATE TABLE`; SQLite keeps them, so the schema documents the protocol.
 3. Pass the handle through whatever the harness offers: the subagent prompt for new agents, a direct message for running ones. For example:
 
-   > Shared database handle: `auth-refactor-202612221530-a1b2c3`. Use the session-db `sql` tool with it; do not call `open_db`. Read the protocol with `SELECT sql FROM sqlite_schema`. Your name on the board is `parser`.
+   > Shared database handle: `/tmp/my-session/auth-refactor-202612221530-a1b2c3.sqlite`. Use the session-db `sql` tool with it; do not call `open_db`. Read the protocol with `SELECT sql FROM sqlite_schema`. Your name on the board is `parser`.
 
 4. **Subagent:** use the handle you were given. If you were given none, ask or work without it. A database you open yourself is invisible to everyone else.
 
 After that, keep bulk state in SQL and use harness messages only to wake someone. Writing a row notifies nobody.
 
-If a subagent has a shell but not the MCP tools, also give it the `path` from `open_db`. Any SQLite client works, for example Python's `sqlite3.connect(path, timeout=10)`.
+The handle is the database file's full path. A subagent with a shell but no MCP tools can open it with any SQLite client, for example Python's `sqlite3.connect(handle, timeout=10)`.
+
+The database lasts only as long as the scratch directory. Copy results worth keeping into the project or your reply.
 
 ## Rules
 

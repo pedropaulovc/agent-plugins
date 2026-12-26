@@ -73,6 +73,10 @@ function execute({ file, sql, params }) {
       denial = "changing journal_mode is disabled: every agent relies on WAL";
       return constants.SQLITE_DENY;
     }
+    if (action === constants.SQLITE_PRAGMA && argument.toLowerCase() === "application_id" && value !== null) {
+      denial = "changing application_id is disabled: it marks the file as a session database";
+      return constants.SQLITE_DENY;
+    }
     if (action === constants.SQLITE_TRANSACTION && preparing) {
       denial = "BEGIN/COMMIT/ROLLBACK are disabled: each call is already one transaction";
       return constants.SQLITE_DENY;
